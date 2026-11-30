@@ -282,17 +282,27 @@ def validate_contract(snap: Snapshot) -> list[str]:
 
 
 INCENTIVO = "raw.shopee_order_incentivo"
+#: Repasse dos pedidos CONCLUIDOS (rotina de despesas): tem o mesmo `shopee_discount`
+#: (conferido 30/11: igual em 129 de 129 pedidos). Cobre o historico que a DAG nova
+#: (3 dias para tras) nao leu; a DAG nova tem precedencia quando os dois existem.
+REPASSE = "silver.fct_gobeaute_despesas_shopee"
 
-#: Incentivo da Shopee por conta e dia (so pedidos pagos), da DAG `shopee_incentivo_pedidos`.
-SQL_INCENTIVO = text(f"""
-    SELECT o.shop_account AS brand, o.created_date_brt AS d, SUM(i.shopee_discount) AS incentivo
-      FROM {ORDERS} o
-      JOIN {INCENTIVO} i ON i.shop_account = o.shop_account AND i.order_sn = o.order_sn
-     WHERE o.created_date_brt BETWEEN :inicio AND :fim
-       AND o.shop_account = ANY(:marcas)
-       AND o.order_status NOT IN ('cancelled', 'unpaid')
-     GROUP BY 1, 2
-""")
+
+def _sql_incentivo(com_repasse: bool):
+    fonte = ("COALESCE(i.shopee_discount, (r.repasse_json->>'shopee_discount')::numeric)"
+             if com_repasse else "i.shopee_discount")
+    join_r = (f"LEFT JOIN {REPASSE} r ON r.canal_origem = 'shopee' AND r.pedido = o.order_sn"
+              if com_repasse else "")
+    return text(f"""
+        SELECT o.shop_account AS brand, o.created_date_brt AS d, SUM({fonte}) AS incentivo
+          FROM {ORDERS} o
+          LEFT JOIN {INCENTIVO} i ON i.shop_account = o.shop_account AND i.order_sn = o.order_sn
+          {join_r}
+         WHERE o.created_date_brt BETWEEN :inicio AND :fim
+           AND o.shop_account = ANY(:marcas)
+           AND o.order_status NOT IN ('cancelled', 'unpaid')
+         GROUP BY 1, 2
+    """)
 
 
 def ler_incentivo(conn, marcas: tuple[str, ...], inicio: date, fim: date) -> dict:
@@ -301,9 +311,10 @@ def ler_incentivo(conn, marcas: tuple[str, ...], inicio: date, fim: date) -> dic
     try:
         if conn.execute(text("SELECT to_regclass(:t)"), {"t": INCENTIVO}).scalar() is None:
             return {}
+        com_repasse = conn.execute(text("SELECT to_regclass(:t)"), {"t": REPASSE}).scalar() is not None
         with conn.begin_nested():
-            linhas = conn.execute(SQL_INCENTIVO, {"inicio": inicio, "fim": fim,
-                                                  "marcas": list(marcas)}).mappings().all()
+            linhas = conn.execute(_sql_incentivo(com_repasse), {"inicio": inicio, "fim": fim,
+                                                                 "marcas": list(marcas)}).mappings().all()
         return {(r["brand"], r["d"]): float(r["incentivo"] or 0) for r in linhas}
     except Exception as e:  # noqa: BLE001 — incentivo e' extra, nao contrato
         print(f"AVISO: incentivo da Shopee indisponivel ({type(e).__name__}): GMV sem ele")
