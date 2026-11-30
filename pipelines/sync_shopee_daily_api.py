@@ -139,7 +139,8 @@ def linha_da_fato(r: SH.LinhaDiaria) -> dict:
     """Uma linha do shadow -> as colunas de que a API e' dona na fato."""
     if r.brand not in CONTAS_COM_API:
         raise ShopeeDailyApiError(f"conta fora da allowlist da API: {r.brand!r}")
-    gmv = round(r.product_subtotal, 2)
+    # GMV = preco pago + incentivo da Shopee (o "Vendas" do Seller Center; Barbour's na Black, 30/11).
+    gmv = round(r.product_subtotal + r.shopee_incentive, 2)
     frete = round(r.seller_shipping_cost, 2)
     linha = {
         "date": r.date, "loja_id": BRAND_TO_LOJA[r.brand],

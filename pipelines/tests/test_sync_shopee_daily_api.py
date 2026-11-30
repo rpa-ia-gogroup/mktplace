@@ -304,3 +304,11 @@ def test_lock_e_o_mesmo_dos_carregadores_de_arquivo(monkeypatch):
     with pytest.raises(FatoDiariaLockUnavailable):
         D.run(apply=True, agora=AGORA, ambiente={D.FLAG_HABILITADO: "true"})
     assert vistos == [3]
+
+
+def test_gmv_soma_o_incentivo_da_shopee():
+    """Barbour's na Black (30/11): o "Vendas" do Seller Center soma o incentivo da Shopee."""
+    sem = D.linha_da_fato(bruta())
+    com = D.linha_da_fato(SH.com_incentivo([bruta()], {(bruta().brand, bruta().date): 25.5})[0])
+    assert com["gmv"] == round(sem["gmv"] + 25.5, 2)
+    assert SH.com_incentivo([bruta()], {})[0].shopee_incentive == 0.0
