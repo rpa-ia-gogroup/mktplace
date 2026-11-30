@@ -55,7 +55,7 @@ import argparse
 import json
 import re
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 
 from sqlalchemy import text
@@ -152,6 +152,9 @@ class LinhaDiaria:
     is_partial: bool
     #: Soma de item_total dos pedidos unpaid (base "Realizados"): vai para a fato, nao para o shadow.
     unpaid_gmv: float = 0.0
+    #: "Incentivo Shopee para acao comercial" (shopee_discount do repasse) dos pedidos pagos:
+    #: a fato soma ao GMV, como o "Vendas" do Seller Center. 0 sem a tabela de incentivo.
+    shopee_incentive: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -278,11 +281,45 @@ def validate_contract(snap: Snapshot) -> list[str]:
     return avisos
 
 
+INCENTIVO = "raw.shopee_order_incentivo"
+
+#: Incentivo da Shopee por conta e dia (so pedidos pagos), da DAG `shopee_incentivo_pedidos`.
+SQL_INCENTIVO = text(f"""
+    SELECT o.shop_account AS brand, o.created_date_brt AS d, SUM(i.shopee_discount) AS incentivo
+      FROM {ORDERS} o
+      JOIN {INCENTIVO} i ON i.shop_account = o.shop_account AND i.order_sn = o.order_sn
+     WHERE o.created_date_brt BETWEEN :inicio AND :fim
+       AND o.shop_account = ANY(:marcas)
+       AND o.order_status NOT IN ('cancelled', 'unpaid')
+     GROUP BY 1, 2
+""")
+
+
+def ler_incentivo(conn, marcas: tuple[str, ...], inicio: date, fim: date) -> dict:
+    """{(conta, dia): incentivo}. Tabela ausente ou sem acesso = {} (o GMV segue sem o
+    incentivo, como antes): nunca derruba a publicacao da Shopee."""
+    try:
+        if conn.execute(text("SELECT to_regclass(:t)"), {"t": INCENTIVO}).scalar() is None:
+            return {}
+        with conn.begin_nested():
+            linhas = conn.execute(SQL_INCENTIVO, {"inicio": inicio, "fim": fim,
+                                                  "marcas": list(marcas)}).mappings().all()
+        return {(r["brand"], r["d"]): float(r["incentivo"] or 0) for r in linhas}
+    except Exception as e:  # noqa: BLE001 — incentivo e' extra, nao contrato
+        print(f"AVISO: incentivo da Shopee indisponivel ({type(e).__name__}): GMV sem ele")
+        return {}
+
+
+def com_incentivo(rows: list[LinhaDiaria], incentivo: dict) -> list[LinhaDiaria]:
+    return [replace(r, shopee_incentive=round(incentivo.get((r.brand, r.date), 0.0), 2)) for r in rows]
+
+
 def read_source(conn, marcas: tuple[str, ...], inicio: date, fim: date, hoje: date,
                 captured_at: datetime, max_ingested_at: datetime) -> Snapshot:
     linhas = conn.execute(SQL_DIARIO, {"inicio": inicio, "fim": fim,
                                        "marcas": list(marcas)}).mappings().all()
     rows = montar_linhas([dict(r) for r in linhas], marcas, hoje)
+    rows = com_incentivo(rows, ler_incentivo(conn, marcas, inicio, fim))
     return Snapshot(captured_at=captured_at, inicio=inicio, fim=fim, marcas=marcas,
                     max_ingested_at=max_ingested_at, rows=rows)
 
