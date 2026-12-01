@@ -172,3 +172,46 @@ def fetch_backfill(days_back: int = 90) -> list[dict]:
     # inclusiva da janela e' a mesma de antes — apenas o teto desceu um dia.
     inicio, fim = closed_window(days_back)
     return fetch(inicio, fim)
+
+
+# Rebate do ML: parte do desconto de campanha que o ML banca. Nao vem no pedido
+# (`total_amount` ja' e' o preco depois do desconto); a DAG `mercadolivre_rebate_pedidos`
+# (airflow) grava um valor por pedido. Soma no GMV como o "incentivo" da Shopee.
+# Medido em 27/11/2026: 1,1% do GMV pago (Kokeshi 1,9%).
+REBATE = "raw.ml_order_rebate"
+SQL_REBATE = f"""
+SELECT (o.date_created + interval '1 hour')::date AS ref_date, o.brand, SUM(r.rebate_meli) AS rebate
+  FROM {REBATE} r
+  JOIN api.ml_orders o ON o.order_id = r.order_id AND o.brand = r.brand
+ WHERE o.status = 'paid'
+   AND o.brand IN :brands
+   AND o.date_created >= CAST(:date_from AS date) - interval '1 hour'
+   AND o.date_created < (CAST(:date_to AS date) + 1) - interval '1 hour'
+ GROUP BY 1, 2
+"""
+
+
+def com_rebate(rows: list[dict], rebate: dict) -> list[dict]:
+    """Soma o rebate {(brand, dia): valor} ao `gmv` das linhas cruas. `paid_gmv` fica puro."""
+    return [
+        {**r, "gmv": round(float(r["gmv"] or 0) + rebate.get((r["brand"], r["date"]), 0.0), 2)}
+        if r.get("gmv") is not None else r
+        for r in rows
+    ]
+
+
+def somar_rebate(rows: list[dict]) -> list[dict]:
+    """Rodar DEPOIS do guardrail (`ml_fee_reconciliation` exige gmv == paid_gmv exato).
+    Tabela ausente ou sem acesso = linhas como estao: o rebate nunca derruba a carga."""
+    datas = [r["date"] for r in rows if r.get("date")]
+    if not datas:
+        return rows
+    try:
+        linhas = datamart_query(SQL_REBATE, {"brands": BRANDS_IN_SCOPE,
+                                             "date_from": min(datas), "date_to": max(datas)})
+        rebate = {(r["brand"], r["ref_date"]): float(r["rebate"] or 0) for r in linhas}
+    except Exception as e:  # noqa: BLE001 — rebate e' extra, nao contrato
+        logger.warning("ML: rebate indisponivel (%s): GMV sem ele", type(e).__name__)
+        return rows
+    logger.info("ML: rebate somado em %d celulas (R$ %.2f)", len(rebate), sum(rebate.values()))
+    return com_rebate(rows, rebate)

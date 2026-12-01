@@ -712,6 +712,10 @@ def run(
                     date_from=window[0] if window is not None else None,
                     date_to=window[1] if window is not None else None,
                 )
+                # Rebate do ML (parte do desconto que o ML banca) entra no GMV DEPOIS do
+                # guardrail, que compara o GMV da Gold com a fonte paga sem tolerancia.
+                raw_rows = ml_connector.somar_rebate(raw_rows)
+                canonical_rows = transform_fn(raw_rows)
 
             check_results = quality.run_all(canonical_rows)
             has_critical = quality.has_critical_failure(check_results)
