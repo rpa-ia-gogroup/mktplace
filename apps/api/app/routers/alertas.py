@@ -8,6 +8,8 @@ Mapa completo: `docs/torre_bot_alertas.md`. Todas chamadas pelo app
   POST /api/v1/alertas/report-diario       R1, as 8h de Brasilia (`torre_report.py`)
   POST /api/v1/alertas/expedicao-dia       A5 (?momento=manha, 9h) e A6 (?momento=corte,
                                            15h30) (`torre_expedicao_dia.py`)
+  POST /api/v1/alertas/anuncios-estoque    robô de anúncios: chamada pelo DAG do Airflow
+                                           (`torre_anuncios_estoque.py`), não pelo GoDeploy
 
 O envio que nao se repete mora em `app/services/slack_dm.py`.
 
@@ -38,7 +40,7 @@ from app.services import datamart_leitura
 from app.services import full_impacto_service as impacto_svc
 from app.services import full_slow_moving_service as slow_svc
 from app.services import oportunidades_service as oport_svc
-from app.services import torre_alertas, torre_expedicao_dia, torre_report
+from app.services import torre_alertas, torre_anuncios_estoque, torre_expedicao_dia, torre_report
 from app.services.alerta_vencidos import EVENTO, avaliar
 from app.services.slack_dm import (
     Item,
@@ -217,4 +219,40 @@ def disparar_expedicao_dia(
     item, msg = par
     corpo.update(_enviar(f"expedicao dia ({momento})", token, destinatarios, [item],
                          lambda _novos: msg))
+    return corpo
+
+
+@router.post("/anuncios-estoque")
+def disparar_anuncios_estoque(
+    relatorio: torre_anuncios_estoque.Relatorio,
+    simular: bool = Query(False, description="Monta e devolve a mensagem sem enviar."),
+    x_alerta_token: Optional[str] = Header(None, alias="X-Alerta-Token"),
+) -> dict:
+    """Resultado do robô de anúncios (Airflow) vira DM. Uma por dia e modo por pessoa.
+
+    Mesmas checagens das outras rotas, sem banco: o robô já manda tudo pronto.
+    Destinatários próprios (`ANUNCIOS_ESTOQUE_DESTINATARIOS`), não os da Expedição.
+    """
+    if not settings.alerta_webhook_secret.get_secret_value():
+        raise HTTPException(503, "Alerta nao configurado.")
+    if not _autorizado(x_alerta_token):
+        raise HTTPException(401, "Nao autorizado.")
+    token = settings.slack_bot_token.get_secret_value()
+    destinatarios = settings.anuncios_estoque_destinatarios_list
+    if not simular and not (token and destinatarios):
+        raise HTTPException(503, "Envio nao configurado.")
+    msg = torre_anuncios_estoque.montar(relatorio)
+    corpo = {"dia": relatorio.dia.isoformat(), "modo": relatorio.modo,
+             "desligar": len(relatorio.desligar), "alertar": len(relatorio.alertar),
+             "enviados": 0, "ja_tinham": 0}
+    if simular:
+        corpo["mensagem"], corpo["blocos"] = msg.texto, msg.blocos
+        return corpo
+    try:
+        r = enviar_dm_sem_repetir(token, destinatarios, msg.texto, torre_anuncios_estoque.chave(relatorio),
+                                  blocos=msg.blocos)
+    except SlackFalhou as exc:
+        logger.warning("anuncios-estoque: Slack falhou (%s)", exc)
+        raise HTTPException(502, "Slack recusou o envio.") from None
+    corpo.update(enviados=r.enviados, ja_tinham=r.ja_tinham)
     return corpo

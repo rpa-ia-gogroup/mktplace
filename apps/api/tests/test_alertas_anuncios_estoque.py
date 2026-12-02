@@ -1,0 +1,96 @@
+"""Rota /alertas/anuncios-estoque: o DAG do robô de anúncios manda o resultado, a Torre avisa."""
+from __future__ import annotations
+
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import SecretStr
+
+from app.main import app
+from app.routers import alertas as rota
+from app.services import torre_anuncios_estoque as tae
+from app.services.slack_dm import ResultadoEnvio, SlackFalhou
+
+SEGREDO = "segredo-do-gatilho"
+URL = "/api/v1/alertas/anuncios-estoque"
+LINHA = {"marca": "apice", "canal": "tiktok", "sku": "20563", "curva": "AA", "estoque": 1643, "x": 897.8,
+         "cobertura": 1.83, "motivo": "cobertura abaixo de 2 dias", "anuncios": ["1731"]}
+KIT = dict(LINHA, sku="KIT069", curva="A", x=305.4, cobertura=5.4, motivo="componente 20563 desligado no canal")
+CORPO = {"dia": "2026-12-02", "modo": "simulacao", "desligar": [LINHA, KIT], "alertar": [], "zerados": 186,
+         "sem_base": 415, "ok": 915, "avisos": ["73 kits sem composição"]}
+
+
+class _Espiao:
+    def __init__(self, devolve=None, levanta=None):
+        self.devolve, self.levanta, self.chamadas = devolve, levanta, []
+
+    def __call__(self, *args, **kwargs):
+        self.chamadas.append((args, kwargs))
+        if self.levanta:
+            raise self.levanta
+        return self.devolve
+
+
+@pytest.fixture
+def ambiente(monkeypatch):
+    s = rota.settings
+    monkeypatch.setattr(s, "alerta_webhook_secret", SecretStr(SEGREDO))
+    monkeypatch.setattr(s, "slack_bot_token", SecretStr("xoxb-token"))
+    monkeypatch.setattr(s, "anuncios_estoque_destinatarios", "dono@x.com")
+    monkeypatch.setattr(s, "expedicao_alerta_destinatarios", "outro@x.com")
+    enviar = _Espiao(devolve=ResultadoEnvio(enviados=1, ja_tinham=0))
+    monkeypatch.setattr(rota, "enviar_dm_sem_repetir", enviar)
+    return TestClient(app), enviar
+
+
+def _post(cliente, corpo=CORPO, token=SEGREDO, **params):
+    return cliente.post(URL, json=corpo, params=params, headers={} if token is None else {"X-Alerta-Token": token})
+
+
+def test_envia_so_aos_destinatarios_do_robo_com_chave_do_dia(ambiente):
+    cliente, enviar = ambiente
+    r = _post(cliente)
+    assert r.status_code == 200 and r.json()["enviados"] == 1
+    args, kwargs = enviar.chamadas[0]
+    assert args[1] == ["dono@x.com"]
+    assert args[3] == "anuncios-estoque:2026-12-02:simulacao"
+    texto = json.dumps(kwargs["blocos"], ensure_ascii=False)
+    assert "Desligaria (2)" in texto and "`20563` (AA)" in texto and "nada foi desligado" in texto
+    assert "componente 20563" in texto          # kit mostra por que caiu
+
+
+def test_token_errado_401_e_sem_segredo_503(ambiente, monkeypatch):
+    cliente, enviar = ambiente
+    assert _post(cliente, token="x").status_code == 401
+    assert _post(cliente, token=None).status_code == 401
+    monkeypatch.setattr(rota.settings, "alerta_webhook_secret", SecretStr(""))
+    assert _post(cliente).status_code == 503
+    assert enviar.chamadas == []
+
+
+def test_sem_destinatarios_503_mas_simular_funciona(ambiente, monkeypatch):
+    cliente, enviar = ambiente
+    monkeypatch.setattr(rota.settings, "anuncios_estoque_destinatarios", "")
+    assert _post(cliente).status_code == 503
+    r = _post(cliente, simular="true")
+    assert r.status_code == 200 and r.json()["blocos"] and enviar.chamadas == []
+
+
+def test_slack_falhou_502_sem_vazar_detalhe(ambiente, monkeypatch):
+    cliente, _ = ambiente
+    monkeypatch.setattr(rota, "enviar_dm_sem_repetir", _Espiao(levanta=SlackFalhou("dono@x.com: erro")))
+    r = _post(cliente)
+    assert r.status_code == 502 and "dono@x.com" not in r.text
+
+
+def test_entrada_invalida_422(ambiente):
+    cliente, enviar = ambiente
+    assert _post(cliente, corpo=dict(CORPO, modo="outro")).status_code == 422
+    assert enviar.chamadas == []
+
+
+def test_muitas_linhas_corta_em_15_e_conta_o_resto():
+    r = tae.Relatorio(dia="2026-12-02", modo="real", desligar=[dict(LINHA, sku=f"S{i}") for i in range(40)])
+    texto = json.dumps(tae.montar(r).blocos, ensure_ascii=False)
+    assert "Desligou (40)" in texto and "+25 outros" in texto
