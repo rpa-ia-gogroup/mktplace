@@ -28,7 +28,7 @@ def historico(
     ate: Optional[date] = Query(None, description="AAAA-MM-DD. Padrão: hoje (BRT)."),
     canal: Optional[Literal["ml", "shopee", "tiktok"]] = Query(None),
     marca: Optional[str] = Query(None, description="apice, barbours, kokeshi, lescent, rituaria, denavita."),
-    modo: Optional[Literal["simulacao", "real"]] = Query(None, description="Padrão: os dois."),
+    modo: Optional[Literal["simulacao", "lista", "real"]] = Query(None, description="Padrão: os dois."),
     max_linhas: int = Query(100, ge=1, le=500, description="Linhas por seção e por dia; as contagens são completas."),
     db: Session = Depends(get_db),
 ) -> dict:

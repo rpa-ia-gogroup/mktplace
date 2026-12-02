@@ -35,9 +35,20 @@ class Linha(BaseModel):
     anuncios: list[str] = Field(default_factory=list, max_length=20)
 
 
+class Execucao(BaseModel):
+    """Ação feita de verdade num anúncio (etapa 2: só TikTok no começo)."""
+    marca: str = Field(max_length=40)
+    canal: str = Field(max_length=20)
+    anuncio: str = Field(max_length=40)
+    acao: Literal["desligar", "religar"]
+    resultado: str = Field(default="", max_length=240)   # "ok" ou "erro: ..."
+    skus: list[str] = Field(default_factory=list, max_length=20)
+
+
 class Relatorio(BaseModel):
     dia: date
-    modo: Literal["simulacao", "real"]
+    # lista = só os anúncios com SKU da lista de teste são mexidos; o resto segue simulação
+    modo: Literal["simulacao", "lista", "real"]
     desligar: list[Linha] = Field(default_factory=list, max_length=2000)
     alertar: list[Linha] = Field(default_factory=list, max_length=2000)
     variacao_baixa: list[Linha] = Field(default_factory=list, max_length=2000)
@@ -48,6 +59,7 @@ class Relatorio(BaseModel):
     sem_base: int = 0
     ok: int = 0
     avisos: list[str] = Field(default_factory=list, max_length=20)
+    executado: list[Execucao] = Field(default_factory=list, max_length=500)
 
 
 def chave(r: Relatorio) -> str:
@@ -81,17 +93,43 @@ def _secao(titulo: str, linhas: list[Linha]) -> list[dict]:
     return [sb.secao(f"*{titulo} ({len(linhas)})*\n{corpo}")]
 
 
+def _execucoes(execs: list[Execucao]) -> list[dict]:
+    """O que o robô fez de verdade, por anúncio: primeiro no topo da DM."""
+    if not execs:
+        return []
+    linhas = []
+    for e in sorted(execs, key=lambda e: (e.resultado == "ok", e.canal, e.acao, e.marca)):
+        icone = ":red_circle: Desligou" if e.acao == "desligar" else ":large_green_circle: Religou"
+        if e.resultado != "ok":
+            icone = ":x: Falhou ao " + e.acao
+        skus = ", ".join(f"`{s}`" for s in e.skus[:4]) or "–"
+        fim = "" if e.resultado == "ok" else f" — _{e.resultado[:120]}_"
+        linhas.append(f"• {icone} · {CANAIS.get(e.canal, e.canal)} {MARCAS.get(e.marca, e.marca)} "
+                      f"`{e.anuncio}` ({skus}){fim}")
+    corpo = "\n".join(linhas[:MAX_LINHAS])
+    if len(linhas) > MAX_LINHAS:
+        corpo += f"\n_+{len(linhas) - MAX_LINHAS} outros_"
+    ok = sum(1 for e in execs if e.resultado == "ok")
+    return [sb.secao(f"*Feito de verdade ({ok} ok, {len(execs) - ok} falha)*\n{corpo}")]
+
+
 def montar(r: Relatorio) -> sb.Mensagem:
-    simulando = r.modo == "simulacao"
-    verbo = "desligaria" if simulando else "desligou"
+    # as seções por canal são sempre o PLANO (só o TikTok executa, e só em lista/real);
+    # o que foi feito de verdade aparece no topo, a partir de `executado`
+    verbo = "desligaria"
     resumo = (f"{len(r.desligar)} {verbo}, {len(r.alertar)} em alerta, {r.zerados} zerados (só aviso), "
               f"{r.ok} ok, {r.sem_base} sem base")
-    titulo = (":robot_face: Robô de anúncios · " + ("simulação" if simulando else "ações")
+    titulo = (":robot_face: Robô de anúncios · "
+              + {"simulacao": "simulação", "lista": "teste com lista"}.get(r.modo, "ações")
               + f" de {r.dia:%d/%m}")
     blocos: list[dict] = [sb.titulo(titulo)]
-    if simulando:
+    if r.modo == "simulacao":
         blocos.append(sb.nota("Simulação: nada foi desligado. É o que o robô faria hoje."))
-    rotulo_rel = ":large_green_circle: " + ("Religaria" if simulando else "Religou")
+    elif r.modo == "lista":
+        blocos.append(sb.nota("Teste com lista: só os anúncios da lista de teste foram mexidos. "
+                              "O resto abaixo é o que o robô faria."))
+    blocos += _execucoes(r.executado)
+    rotulo_rel = ":large_green_circle: Religaria"
     pares = [(":red_circle: " + verbo.capitalize(), str(len(r.desligar)))]
     if r.religar:
         pares.append((rotulo_rel, str(len(r.religar))))
@@ -101,7 +139,7 @@ def montar(r: Relatorio) -> sb.Mensagem:
     blocos.append(sb.campos(*pares))
     blocos.append(sb.nota(f"{_n(r.sem_base)} sem venda suficiente para calcular"
                           + (f" · {len(r.nao_tocou)} não tocados" if r.nao_tocou else "")))
-    rotulo_desl = ":red_circle: Desligaria" if simulando else ":red_circle: Desligou"
+    rotulo_desl = ":red_circle: Desligaria"
     canais = list(CANAIS) + sorted(
         {l.canal for l in r.desligar + r.religar + r.alertar + r.variacao_baixa} - set(CANAIS))
     for canal in canais:

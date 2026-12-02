@@ -9,7 +9,7 @@ const optStr = z.string().nullish();
 const num = z.number().finite();
 
 export const ROBO_CANAIS = ["ml", "shopee", "tiktok"] as const;
-export const ROBO_MODOS = ["simulacao", "real"] as const;
+export const ROBO_MODOS = ["simulacao", "lista", "real"] as const;
 export const ROBO_SECOES = ["desligar", "religar", "alertar", "variacao_baixa", "nao_tocou"] as const;
 
 const linha = z.object({
@@ -25,6 +25,18 @@ const linha = z.object({
 });
 
 export type RoboLinha = z.infer<typeof linha>;
+
+/** Acao feita de verdade num anuncio (etapa 2: TikTok primeiro). */
+const execucao = z.object({
+  marca: z.string(),
+  canal: z.string(),
+  anuncio: z.string(),
+  acao: z.enum(["desligar", "religar"]),
+  resultado: z.string(),
+  skus: z.array(z.string()),
+});
+
+export type RoboExecucao = z.infer<typeof execucao>;
 
 const porSecao = <T extends z.ZodType>(t: T) => z.object(Object.fromEntries(ROBO_SECOES.map((s) => [s, t])) as Record<(typeof ROBO_SECOES)[number], T>);
 
@@ -43,6 +55,7 @@ export const roboAnunciosContract = z.object({
       linhas: porSecao(z.array(linha)),
       cortadas: z.record(z.string(), num).nullish(),
       avisos: z.array(z.string()),
+      executado: z.array(execucao).nullish(),
     }),
   ),
   dias_sem_relatorio: z.array(z.string()),
