@@ -43,6 +43,7 @@ import { hojeTool } from "./tools-hoje.ts";
 import { metasTool } from "./tools-metas.ts";
 import { performanceContasTool } from "./tools-performance-contas.ts";
 import { produtosGapTool } from "./tools-produtos-gap.ts";
+import { roboAnunciosTool } from "./tools-robo-anuncios.ts";
 import { slowMovingTool } from "./tools-slow-moving.ts";
 import {
   brandsContract, canaisContract, healthContract, monthBoundsOf, overviewContract,
@@ -1063,4 +1064,5 @@ export const ORACLE_TOOLS: readonly OracleTool[] = [
   cxTool,
   slowMovingTool,
   produtosGapTool,
+  roboAnunciosTool,
 ];

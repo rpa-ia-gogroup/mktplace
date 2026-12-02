@@ -392,9 +392,10 @@ test("2025: tools/list apos o lifecycle expoe exatamente as quatorze tools", asy
     "torre_produtos_prioritarios",
     "torre_qualidade_dados",
     "torre_regioes_vendas",
+    "torre_robo_anuncios",
     "torre_slow_moving",
   ]);
-  assert.equal(names.length, 15, "nenhuma decima sexta tool");
+  assert.equal(names.length, 16, "nenhuma decima setima tool");
   for (const t of msg.result.tools) assert.ok(t.inputSchema, `${t.name} precisa de inputSchema`);
   assert.equal(spy.calls.length, 0, "o lifecycle inteiro nao toca o backend");
 });

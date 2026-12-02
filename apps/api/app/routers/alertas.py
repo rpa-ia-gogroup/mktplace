@@ -9,7 +9,8 @@ Mapa completo: `docs/torre_bot_alertas.md`. Todas chamadas pelo app
   POST /api/v1/alertas/expedicao-dia       A5 (?momento=manha, 9h) e A6 (?momento=corte,
                                            15h30) (`torre_expedicao_dia.py`)
   POST /api/v1/alertas/anuncios-estoque    robô de anúncios: chamada pelo DAG do Airflow
-                                           (`torre_anuncios_estoque.py`), não pelo GoDeploy
+                                           (`torre_anuncios_estoque.py`), não pelo GoDeploy;
+                                           grava o histórico (`robo_anuncios_historico.py`)
 
 O envio que nao se repete mora em `app/services/slack_dm.py`.
 
@@ -36,7 +37,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.database import SessionLocal, get_db
 from app.deps.period import today_brt
-from app.services import datamart_leitura
+from app.services import datamart_leitura, robo_anuncios_historico
 from app.services import full_impacto_service as impacto_svc
 from app.services import full_slow_moving_service as slow_svc
 from app.services import oportunidades_service as oport_svc
@@ -225,12 +226,14 @@ def disparar_expedicao_dia(
 @router.post("/anuncios-estoque")
 def disparar_anuncios_estoque(
     relatorio: torre_anuncios_estoque.Relatorio,
-    simular: bool = Query(False, description="Monta e devolve a mensagem sem enviar."),
+    simular: bool = Query(False, description="Monta e devolve a mensagem sem enviar nem gravar."),
     x_alerta_token: Optional[str] = Header(None, alias="X-Alerta-Token"),
+    db: Session = Depends(get_db),
 ) -> dict:
     """Resultado do robô de anúncios (Airflow) vira DM. Uma por dia e modo por pessoa.
 
-    Mesmas checagens das outras rotas, sem banco: o robô já manda tudo pronto.
+    Mesmas checagens das outras rotas. Antes da DM grava o relatório (upsert por dia+modo, o último
+    vence) para o histórico do MCP; falha de banco só é logada, a DM sai igual.
     Destinatários próprios (`ANUNCIOS_ESTOQUE_DESTINATARIOS`), não os da Expedição.
     """
     if not settings.alerta_webhook_secret.get_secret_value():
@@ -248,6 +251,14 @@ def disparar_anuncios_estoque(
     if simular:
         corpo["mensagem"], corpo["blocos"] = msg.texto, msg.blocos
         return corpo
+    try:
+        if db is None:
+            raise RuntimeError("sem banco")
+        robo_anuncios_historico.gravar(db, relatorio)
+    except Exception as exc:  # noqa: BLE001 -- historico e' extra, a DM nao pode depender dele
+        logger.warning("anuncios-estoque: nao gravou o historico (%s)", type(exc).__name__)
+        if db is not None:
+            db.rollback()
     try:
         r = enviar_dm_sem_repetir(token, destinatarios, msg.texto, torre_anuncios_estoque.chave(relatorio),
                                   blocos=msg.blocos)

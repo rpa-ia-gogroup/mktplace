@@ -58,7 +58,7 @@ const mlRow = (brand: string, available: boolean, pct: number | null) => ({
 // Afirmacoes congeladas nas descricoes
 // ---------------------------------------------------------------------------
 
-test("tools/list tem exatamente as quinze tools", async () => {
+test("tools/list tem exatamente as dezesseis tools", async () => {
   const { tools } = await (await connect()).listTools();
   assert.deepEqual(tools.map((t) => t.name).sort(), [
     "torre_comparar_canais_marcas",
@@ -75,6 +75,7 @@ test("tools/list tem exatamente as quinze tools", async () => {
     "torre_produtos_prioritarios",
     "torre_qualidade_dados",
     "torre_regioes_vendas",
+    "torre_robo_anuncios",
     "torre_slow_moving",
   ]);
 });
