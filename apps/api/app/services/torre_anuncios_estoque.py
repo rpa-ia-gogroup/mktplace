@@ -57,16 +57,20 @@ def _n(v: Optional[float], casas: int = 0) -> str:
 
 
 def _linha(l: Linha) -> str:
-    curva = f" ({l.curva})" if l.curva else " (sem curva)"
-    base = (f"• *{CANAIS.get(l.canal, l.canal)}* · {MARCAS.get(l.marca, l.marca)} `{l.sku}`{curva}: "
-            f"estoque {_n(l.estoque)}, vende {_n(l.x, 1)}/dia → {_n(l.cobertura, 1)} dia(s)")
-    return base + (f" · _{l.motivo}_" if l.motivo.startswith("componente") else "")
+    curva = l.curva or "sem curva"
+    marca = MARCAS.get(l.marca, l.marca)
+    if l.motivo.startswith("componente"):  # kit que cai junto com um componente
+        comp = l.motivo.split()[1] if len(l.motivo.split()) > 1 else "?"
+        return f"• `{l.sku}` {marca} · {curva} — cai junto com `{comp}`"
+    return (f"• `{l.sku}` {marca} · {curva} — {_n(l.estoque)} un · {_n(l.x, 1)}/dia → "
+            f"*{_n(l.cobertura, 1)} dia(s)*")
 
 
 def _secao(titulo: str, linhas: list[Linha]) -> list[dict]:
     if not linhas:
         return []
-    ordenadas = sorted(linhas, key=lambda l: -(l.x or 0))
+    # quem cai por cobertura primeiro (mais venda no topo), kits arrastados no fim
+    ordenadas = sorted(linhas, key=lambda l: (l.motivo.startswith("componente"), -(l.x or 0)))
     corpo = "\n".join(_linha(l) for l in ordenadas[:MAX_LINHAS])
     if len(ordenadas) > MAX_LINHAS:
         corpo += f"\n_+{len(ordenadas) - MAX_LINHAS} outros_"
@@ -80,12 +84,26 @@ def montar(r: Relatorio) -> sb.Mensagem:
               f"{r.ok} ok, {r.sem_base} sem base")
     titulo = (":robot_face: Robô de anúncios · " + ("simulação" if simulando else "ações")
               + f" de {r.dia:%d/%m}")
-    blocos: list[dict] = [sb.titulo(titulo), sb.nota(f"*{resumo}*")]
+    blocos: list[dict] = [sb.titulo(titulo)]
     if simulando:
         blocos.append(sb.nota("Simulação: nada foi desligado. É o que o robô faria hoje."))
-    blocos += _secao(":red_circle: Desligaria" if simulando else ":red_circle: Desligou", r.desligar)
-    blocos += _secao(":warning: Alerta", r.alertar)
-    blocos += _secao(":large_yellow_circle: Variação baixa (anúncio segue no ar)", r.variacao_baixa)
+    blocos.append(sb.campos((":red_circle: " + verbo.capitalize(), str(len(r.desligar))),
+                            (":warning: Alerta", str(len(r.alertar))),
+                            (":black_circle: Zerados (só aviso)", str(r.zerados)),
+                            (":white_check_mark: OK", str(r.ok))))
+    blocos.append(sb.nota(f"{_n(r.sem_base)} sem venda suficiente para calcular"))
+    rotulo_desl = ":red_circle: Desligaria" if simulando else ":red_circle: Desligou"
+    canais = list(CANAIS) + sorted({l.canal for l in r.desligar + r.alertar + r.variacao_baixa} - set(CANAIS))
+    for canal in canais:
+        do_canal = lambda ls: [l for l in ls if l.canal == canal]  # noqa: E731
+        desl, alerta, var = do_canal(r.desligar), do_canal(r.alertar), do_canal(r.variacao_baixa)
+        if not (desl or alerta or var):
+            continue
+        blocos.append(sb.divisor())
+        blocos.append(sb.secao(f"*{CANAIS.get(canal, canal)}*"))
+        blocos += _secao(rotulo_desl, desl)
+        blocos += _secao(":warning: Alerta", alerta)
+        blocos += _secao(":large_yellow_circle: Variação baixa (anúncio segue no ar)", var)
     if r.avisos:
         blocos.append(sb.divisor())
         blocos.append(sb.nota(*[f":information_source: {a}" for a in r.avisos]))

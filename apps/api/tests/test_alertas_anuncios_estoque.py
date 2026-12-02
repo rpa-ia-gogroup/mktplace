@@ -56,8 +56,8 @@ def test_envia_so_aos_destinatarios_do_robo_com_chave_do_dia(ambiente):
     assert args[1] == ["dono@x.com"]
     assert args[3] == "anuncios-estoque:2026-12-02:simulacao"
     texto = json.dumps(kwargs["blocos"], ensure_ascii=False)
-    assert "Desligaria (2)" in texto and "`20563` (AA)" in texto and "nada foi desligado" in texto
-    assert "componente 20563" in texto          # kit mostra por que caiu
+    assert "Desligaria (2)" in texto and "`20563` Ápice · AA" in texto and "nada foi desligado" in texto
+    assert "cai junto com `20563`" in texto          # kit mostra por que caiu
 
 
 def test_token_errado_401_e_sem_segredo_503(ambiente, monkeypatch):
@@ -94,3 +94,12 @@ def test_muitas_linhas_corta_em_15_e_conta_o_resto():
     r = tae.Relatorio(dia="2026-12-02", modo="real", desligar=[dict(LINHA, sku=f"S{i}") for i in range(40)])
     texto = json.dumps(tae.montar(r).blocos, ensure_ascii=False)
     assert "Desligou (40)" in texto and "+25 outros" in texto
+
+
+def test_separa_por_canal_e_kit_arrastado_aponta_o_componente():
+    r = tae.Relatorio(dia="2026-12-02", modo="simulacao", desligar=[
+        dict(LINHA, canal="shopee", sku="S1"), dict(LINHA, canal="tiktok", sku="T1"),
+        dict(LINHA, canal="tiktok", sku="KIT9", motivo="componente T1 desligado no canal")])
+    texto = json.dumps(tae.montar(r).blocos, ensure_ascii=False)
+    assert texto.index("*TikTok*") < texto.index("`T1`") < texto.index("*Shopee*") < texto.index("`S1`")
+    assert "`KIT9`" in texto and "cai junto com `T1`" in texto and "*ML*" not in texto
