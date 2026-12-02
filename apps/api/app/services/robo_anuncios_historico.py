@@ -67,6 +67,8 @@ def consultar(db: Session, desde: date, ate: date, canal: Optional[str] = None, 
             "linhas": {s: [l.model_dump() for l in v[:max_linhas]] for s, v in filtradas.items()},
             "cortadas": {s: len(v) - max_linhas for s, v in filtradas.items() if len(v) > max_linhas},
             "avisos": r.avisos,
+            "executado": [e.model_dump() for e in r.executado
+                          if (not canal or e.canal == canal) and (not marca or e.marca == marca)][:max_linhas],
         })
     todos = (desde + timedelta(days=i) for i in range((ate - desde).days + 1))
     avisos = []

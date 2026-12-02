@@ -32,7 +32,7 @@ export const ROBO_SIMULACAO: Limitation = {
   topic: "robo_anuncios_simulacao",
   scope: "Robo de anuncios — fase atual",
   description:
-    "Na fase atual o robo roda em SIMULACAO: modo 'simulacao' = o que ele faria; nenhum anuncio foi desligado ou religado de verdade. So' modo 'real' tem acao executada.",
+    "Modos: 'simulacao' = o que ele faria, nada mexido; 'lista' = teste: so' anuncios com SKU da lista de teste sao mexidos (TikTok primeiro); 'real' = executa. As secoes (desligar, religar...) sao sempre o PLANO do dia; o que foi feito de verdade esta em `executado` (por anuncio, resultado ok ou erro). Para 'quantos desligou de verdade', conte `executado` com resultado ok.",
 };
 
 export const ROBO_SEM_RELATORIO: Limitation = {
@@ -78,6 +78,17 @@ const roboOutput = envelopeSchema(
         /** Linhas que nao couberam no limite, por secao (as contagens seguem completas). */
         linhas_cortadas: z.record(z.string(), z.number()),
         avisos: z.array(z.string()),
+        /** O que o robo fez DE VERDADE no dia (resultado "ok" ou "erro: ..."); vazio em simulacao. */
+        executado: z.array(
+          z.object({
+            marca: z.string(),
+            canal: z.string(),
+            anuncio: z.string(),
+            acao: z.string(),
+            resultado: z.string(),
+            skus: z.array(z.string()),
+          }),
+        ),
       }),
     ),
     dias_sem_relatorio: z.array(z.string()),
@@ -105,8 +116,8 @@ export const roboAnunciosTool: OracleTool = {
     title: "Robo de anuncios: o que desligou, religou e alertou por estoque",
     description: [
       "Use para perguntas sobre o robo que desliga/religa anuncios por cobertura de estoque: quantos/quais SKUs desligou ou desligaria e por que, religou, alertas, nao tocados (pausa manual, banido, status nao lido).",
-      "Fase atual: simulacao (modo 'simulacao' = o que faria, nada foi mexido); modo 'real' = acao executada.",
-      "Entrada: desde/ate (AAAA-MM-DD; padrao ultimos 7 dias, maximo 31), canal opcional (ml, shopee ou tiktok), marca opcional, modo opcional (simulacao ou real; padrao os dois), limite de linhas por secao e por dia (1-100, padrao 20).",
+      "Modo 'simulacao' = o que faria, nada mexido; 'lista' = teste com SKUs escolhidos (so' eles mexidos); 'real' = executa. O que foi feito de verdade vem em executado (por anuncio: acao, resultado ok/erro, skus).",
+      "Entrada: desde/ate (AAAA-MM-DD; padrao ultimos 7 dias, maximo 31), canal opcional (ml, shopee ou tiktok), marca opcional, modo opcional (simulacao, lista ou real; padrao todos), limite de linhas por secao e por dia (1-100, padrao 20).",
       "Por dia e modo: contagens (desligar, religar, alertar, variacao_baixa, nao_tocou, zerados, sem_base, ok) completas e as linhas filtradas por canal/marca (marca, canal, sku, curva, estoque, venda_diaria_x, cobertura_dias, motivo, anuncios). Dias sem relatorio vem em dias_sem_relatorio (nao e' zero).",
       "Regras do robo: cobertura = estoque Bling / venda diaria X (media dos 5 dias mais recentes com venda nos ultimos 14, ignorando dias abaixo de 40% da mediana e a Black 27-30/11); desliga abaixo de 2 dias (curva A/AA) ou 3 dias (B, C, sem curva); alerta abaixo de 3 (A) ou 5 (demais); kit cai junto quando um componente cai no canal (motivo 'componente X'); anuncio com varias variacoes so' desliga se todas cairem (senao 'variacao_baixa', segue no ar); estoque zerado so' avisa; religa com a mesma regua usando o X congelado do dia em que desligou; so' religa o que o proprio robo desligou.",
       "NAO use para estoque Full (use torre_estoque_full) nem para venda por SKU (torre_produtos_gap).",
@@ -138,6 +149,14 @@ export const roboAnunciosTool: OracleTool = {
       >,
       linhas_cortadas: d.cortadas ?? {},
       avisos: safeTexts(d.avisos, 300),
+      executado: (d.executado ?? []).map((e) => ({
+        marca: e.marca,
+        canal: e.canal,
+        anuncio: safeText(e.anuncio, 40) ?? "",
+        acao: e.acao,
+        resultado: safeText(e.resultado, 240) ?? "",
+        skus: safeTexts(e.skus, 80),
+      })),
     }));
     const returned = dias.reduce((n, d) => n + ROBO_SECOES.reduce((m, s) => m + d.linhas[s].length, 0), 0);
     const cortou = dias.some((d) => Object.keys(d.linhas_cortadas).length > 0);
@@ -160,7 +179,7 @@ export const roboAnunciosTool: OracleTool = {
         limite: input.limite,
       },
       metricDefinition:
-        "Relatorio diario do robo de anuncios por estoque (Airflow, 8h), guardado na Torre. Contagens e filtro por canal/marca calculados na API. Cobertura = estoque Bling / venda diaria X (media dos 5 dias mais recentes com venda nos ultimos 14, ignorando dias abaixo de 40% da mediana e a Black 27-30/11); desliga abaixo de 2 dias (curva A/AA) ou 3 dias (B, C, sem curva); alerta abaixo de 3 (A) ou 5 (demais); kit cai junto quando um componente cai no canal; anuncio com varias variacoes so' desliga se todas cairem (senao variacao_baixa); estoque zerado so' avisa; religa com a mesma regua usando o X congelado do dia em que desligou; so' religa o que o proprio robo desligou. Fase atual: simulacao.",
+        "Relatorio diario do robo de anuncios por estoque (Airflow, 8h), guardado na Torre. Contagens e filtro por canal/marca calculados na API. Cobertura = estoque Bling / venda diaria X (media dos 5 dias mais recentes com venda nos ultimos 14, ignorando dias abaixo de 40% da mediana e a Black 27-30/11); desliga abaixo de 2 dias (curva A/AA) ou 3 dias (B, C, sem curva); alerta abaixo de 3 (A) ou 5 (demais); kit cai junto quando um componente cai no canal; anuncio com varias variacoes so' desliga se todas cairem (senao variacao_baixa); estoque zerado so' avisa; religa com a mesma regua usando o X congelado do dia em que desligou; so' religa o que o proprio robo desligou. Execucao de verdade so' no TikTok (sem Full), em modo lista ou real; Shopee e ML seguem em simulacao.",
       refreshedAt: null,
       coverage: `${p.desde} a ${p.ate}; ${p.dias.length} relatorio(s), ${p.dias_sem_relatorio.length} dia(s) sem relatorio`,
       limit: input.limite,
@@ -176,7 +195,7 @@ export const roboAnunciosTool: OracleTool = {
     });
     const ultimo = dias[dias.length - 1];
     const head = ultimo
-      ? `Robo de anuncios ${p.desde} a ${p.ate}: ${dias.length} relatorio(s); ultimo (${ultimo.dia}, ${ultimo.modo}): ${ultimo.contagens.desligar} desligar, ${ultimo.contagens.religar} religar, ${ultimo.contagens.alertar} em alerta, ${ultimo.contagens.nao_tocou} nao tocados.`
+      ? `Robo de anuncios ${p.desde} a ${p.ate}: ${dias.length} relatorio(s); ultimo (${ultimo.dia}, ${ultimo.modo}): ${ultimo.contagens.desligar} desligar, ${ultimo.contagens.religar} religar, ${ultimo.contagens.alertar} em alerta, ${ultimo.contagens.nao_tocou} nao tocados${ultimo.executado.length ? `; feito de verdade: ${ultimo.executado.filter((e) => e.resultado === "ok").length} ok de ${ultimo.executado.length}` : ""}.`
       : `Robo de anuncios ${p.desde} a ${p.ate}: nenhum relatorio guardado no periodo — nao trate como zero.`;
     return ok(head, env);
   },

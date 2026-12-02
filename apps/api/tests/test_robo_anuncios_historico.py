@@ -97,9 +97,9 @@ def test_dm_com_religar_e_nao_tocou_mostra_secao_e_contador():
     r = Relatorio(dia="2026-12-02", modo="real", religar=[dict(L, sku="R1", canal="shopee")],
                   nao_tocou=[dict(L, sku="N1", motivo="pausa manual"), dict(L, sku="N2", motivo="banido")])
     texto = json.dumps(tae.montar(r).blocos, ensure_ascii=False)
-    assert "Religou (1)" in texto and "`R1`" in texto and "2 não tocados" in texto
+    assert "Religaria (1)" in texto and "`R1`" in texto and "2 não tocados" in texto
     vazio = json.dumps(tae.montar(Relatorio(dia="2026-12-02", modo="real")).blocos, ensure_ascii=False)
-    assert "Religou" not in vazio and "não tocados" not in vazio
+    assert "Religaria" not in vazio and "não tocados" not in vazio
 
 
 # --- GET ---
@@ -144,6 +144,14 @@ def test_payload_antigo_sem_religar_e_nao_tocou_le_normal(sessao):
                         " VALUES ('2026-12-02', 'simulacao', 'x', :p)"), {"p": json.dumps(antigo)})
     (d,) = _get(desde="2026-12-02", ate="2026-12-02").json()["dias"]
     assert d["contagens"]["religar"] == 0 and d["contagens"]["desligar"] == 1
+
+
+def test_executado_vem_no_get_filtrado_por_canal(sessao):
+    ex = [dict(marca="apice", canal="tiktok", anuncio="99", acao="desligar", resultado="ok", skus=["T1"]),
+          dict(marca="apice", canal="shopee", anuncio="77", acao="desligar", resultado="ok", skus=["S1"])]
+    hist.gravar(sessao, _rel(date(2026, 12, 3), "lista", executado=ex))
+    (d,) = _get(desde="2026-12-03", ate="2026-12-03", canal="tiktok", modo="lista").json()["dias"]
+    assert d["modo"] == "lista" and [e["anuncio"] for e in d["executado"]] == ["99"]
 
 
 def test_entrada_invalida_422(sessao):

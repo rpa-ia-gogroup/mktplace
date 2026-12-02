@@ -93,7 +93,7 @@ def test_entrada_invalida_422(ambiente):
 def test_muitas_linhas_corta_em_15_e_conta_o_resto():
     r = tae.Relatorio(dia="2026-12-02", modo="real", desligar=[dict(LINHA, sku=f"S{i}") for i in range(40)])
     texto = json.dumps(tae.montar(r).blocos, ensure_ascii=False)
-    assert "Desligou (40)" in texto and "+25 outros" in texto
+    assert "Desligaria (40)" in texto and "+25 outros" in texto
 
 
 def test_separa_por_canal_e_kit_arrastado_aponta_o_componente():
@@ -103,3 +103,15 @@ def test_separa_por_canal_e_kit_arrastado_aponta_o_componente():
     texto = json.dumps(tae.montar(r).blocos, ensure_ascii=False)
     assert texto.index("*TikTok*") < texto.index("`T1`") < texto.index("*Shopee*") < texto.index("`S1`")
     assert "`KIT9`" in texto and "cai junto com `T1`" in texto and "*ML*" not in texto
+
+
+def test_modo_lista_mostra_o_que_foi_feito_de_verdade_no_topo():
+    r = tae.Relatorio(dia="2026-12-03", modo="lista", desligar=[dict(LINHA, canal="tiktok", sku="T1")],
+                      executado=[dict(marca="apice", canal="tiktok", anuncio="99", acao="desligar", resultado="ok",
+                                      skus=["T1"]),
+                                 dict(marca="apice", canal="tiktok", anuncio="98", acao="religar",
+                                      resultado="erro: 12052700 produto em revisão", skus=["T2"])])
+    texto = json.dumps(tae.montar(r).blocos, ensure_ascii=False)
+    assert "teste com lista" in texto and "Feito de verdade (1 ok, 1 falha)" in texto
+    assert texto.index("Falhou ao religar") < texto.index("Desligou · TikTok") < texto.index("*TikTok*")
+    assert "Desligaria" in texto   # seções por canal seguem sendo o plano
