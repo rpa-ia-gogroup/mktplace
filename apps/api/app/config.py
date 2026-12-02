@@ -295,6 +295,9 @@ class Settings(BaseSettings):
     bling_warm_enabled: bool = True
     bling_warm_intervalo_s: int = 900
     expedicao_alerta_destinatarios: str = ""
+    #: Robô de anúncios por estoque (rota /alertas/anuncios-estoque): e-mails do Slack,
+    #: separados por vírgula. Começa só com o dono da Torre; vazia = rota desligada (503).
+    anuncios_estoque_destinatarios: str = ""
 
     # ------------------------------------------------------------------
     # Login Google (AUTH-GOOGLE-2) — gate de sessao (app/gate_sessao.py)
@@ -315,6 +318,10 @@ class Settings(BaseSettings):
     @property
     def expedicao_alerta_destinatarios_list(self) -> list[str]:
         return [e.strip() for e in self.expedicao_alerta_destinatarios.split(",") if e.strip()]
+
+    @property
+    def anuncios_estoque_destinatarios_list(self) -> list[str]:
+        return [e.strip() for e in self.anuncios_estoque_destinatarios.split(",") if e.strip()]
 
     @property
     def b2b_revenda_canais_kpi_list(self) -> list[str]:

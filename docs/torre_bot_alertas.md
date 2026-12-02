@@ -20,6 +20,7 @@ e o envio pula quem já recebeu aquela chave (ver `app/services/slack_dm.py`).
 | A5 | Vencem hoje: quantos pedidos têm prazo hoje, por canal, etapa e marca | todo dia às 9h | `POST /api/v1/alertas/expedicao-dia?momento=manha` | `0 12 * * *` |
 | A6 | Corte da coleta: o que vence hoje e ainda não saiu | todo dia às 15h30 | `POST /api/v1/alertas/expedicao-dia?momento=corte` | `30 18 * * *` |
 | R1 | Report diário: GMV de ontem, avanços e problemas | todo dia às 8h (Brasília) | `POST /api/v1/alertas/report-diario` | `0 11 * * *` |
+| R2 | Robô de anúncios por estoque: o que desligou/desligaria, alertas e zerados | todo dia, ao fim do DAG `marketplace_estoque_anuncios` (Airflow) | `POST /api/v1/alertas/anuncios-estoque` | — (chamada pelo Airflow) |
 
 Horário de Brasília = UTC−3 (sem horário de verão).
 
@@ -158,6 +159,13 @@ A curva é a mesma de `apps/web/src/lib/metas-curva.ts`: nov/26 para ML e
 Shopee; sem curva, todos os dias pesam igual. Só os canais com meta entram no
 "% da meta". O GMV vem de `marts.fact_marketplace_daily_performance`, a mesma
 tabela da Gerencial.
+
+## R2 — Robô de anúncios por estoque
+
+As regras (plano da Nath, 02/12/2026) e as ações ficam no Airflow, onde estão os tokens dos
+marketplaces (`src/marketplace_tower/estoque_anuncios/` no goca-airflow). O DAG manda o resultado
+pronto; a Torre só valida e monta a DM. Destinatários próprios em `ANUNCIOS_ESTOQUE_DESTINATARIOS`
+(começa só com o dono da Torre). Uma DM por dia e modo (`simulacao` ou `real`).
 
 ## Formato das mensagens
 
