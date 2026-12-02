@@ -26,6 +26,7 @@ const EXPECTED_TOOLS = [
   "torre_produtos_prioritarios",
   "torre_qualidade_dados",
   "torre_regioes_vendas",
+  "torre_robo_anuncios",
   "torre_slow_moving",
 ];
 
@@ -50,7 +51,7 @@ test("P2/P3: tools/list expoe exatamente as quatorze tools (MVP + operacionais +
   const names = listed.tools.map((t) => t.name).sort();
 
   assert.deepEqual(names, EXPECTED_TOOLS);
-  assert.equal(names.length, 15, "nenhuma tool a mais");
+  assert.equal(names.length, 16, "nenhuma tool a mais");
 
   for (const t of listed.tools) {
     assert.ok(t.description && t.description.length > 40, `${t.name} precisa de description util`);
@@ -274,7 +275,7 @@ test("P11: cliente oficial conecta por HTTP real e cumpre o lifecycle 2025", asy
     assert.equal(emitted[0], "initialize", "initialize e' a PRIMEIRA mensagem do lifecycle");
 
     const listed = await client.listTools();
-    assert.equal(listed.tools.length, 15, "exatamente quinze tools");
+    assert.equal(listed.tools.length, 16, "exatamente dezesseis tools");
     assert.deepEqual(
       listed.tools.map((t) => t.name).sort(),
       EXPECTED_TOOLS,

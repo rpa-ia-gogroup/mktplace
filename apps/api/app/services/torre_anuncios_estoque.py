@@ -5,6 +5,7 @@ dos marketplaces, e manda o resultado para a rota `POST /api/v1/alertas/anuncios
 Aqui só se valida a entrada e se monta a DM do bot "Torre": nenhuma regra mora aqui.
 
 Uma DM por dia e modo (chave `anuncios-estoque:<dia>:<modo>`): o DAG pode repetir sem duplicar.
+O relatório também é gravado (`robo_anuncios_historico.py`) para o MCP responder por dia/canal/marca.
 """
 from __future__ import annotations
 
@@ -40,6 +41,9 @@ class Relatorio(BaseModel):
     desligar: list[Linha] = Field(default_factory=list, max_length=2000)
     alertar: list[Linha] = Field(default_factory=list, max_length=2000)
     variacao_baixa: list[Linha] = Field(default_factory=list, max_length=2000)
+    # Fase 2 do robô: opcionais, o DAG atual não manda. `nao_tocou` traz o motivo (pausa manual, banido...).
+    religar: list[Linha] = Field(default_factory=list, max_length=2000)
+    nao_tocou: list[Linha] = Field(default_factory=list, max_length=2000)
     zerados: int = 0
     sem_base: int = 0
     ok: int = 0
@@ -87,21 +91,29 @@ def montar(r: Relatorio) -> sb.Mensagem:
     blocos: list[dict] = [sb.titulo(titulo)]
     if simulando:
         blocos.append(sb.nota("Simulação: nada foi desligado. É o que o robô faria hoje."))
-    blocos.append(sb.campos((":red_circle: " + verbo.capitalize(), str(len(r.desligar))),
-                            (":warning: Alerta", str(len(r.alertar))),
-                            (":black_circle: Zerados (só aviso)", str(r.zerados)),
-                            (":white_check_mark: OK", str(r.ok))))
-    blocos.append(sb.nota(f"{_n(r.sem_base)} sem venda suficiente para calcular"))
+    rotulo_rel = ":large_green_circle: " + ("Religaria" if simulando else "Religou")
+    pares = [(":red_circle: " + verbo.capitalize(), str(len(r.desligar)))]
+    if r.religar:
+        pares.append((rotulo_rel, str(len(r.religar))))
+    pares += [(":warning: Alerta", str(len(r.alertar))),
+              (":black_circle: Zerados (só aviso)", str(r.zerados)),
+              (":white_check_mark: OK", str(r.ok))]
+    blocos.append(sb.campos(*pares))
+    blocos.append(sb.nota(f"{_n(r.sem_base)} sem venda suficiente para calcular"
+                          + (f" · {len(r.nao_tocou)} não tocados" if r.nao_tocou else "")))
     rotulo_desl = ":red_circle: Desligaria" if simulando else ":red_circle: Desligou"
-    canais = list(CANAIS) + sorted({l.canal for l in r.desligar + r.alertar + r.variacao_baixa} - set(CANAIS))
+    canais = list(CANAIS) + sorted(
+        {l.canal for l in r.desligar + r.religar + r.alertar + r.variacao_baixa} - set(CANAIS))
     for canal in canais:
         do_canal = lambda ls: [l for l in ls if l.canal == canal]  # noqa: E731
-        desl, alerta, var = do_canal(r.desligar), do_canal(r.alertar), do_canal(r.variacao_baixa)
-        if not (desl or alerta or var):
+        desl, rel = do_canal(r.desligar), do_canal(r.religar)
+        alerta, var = do_canal(r.alertar), do_canal(r.variacao_baixa)
+        if not (desl or rel or alerta or var):
             continue
         blocos.append(sb.divisor())
         blocos.append(sb.secao(f"*{CANAIS.get(canal, canal)}*"))
         blocos += _secao(rotulo_desl, desl)
+        blocos += _secao(rotulo_rel, rel)
         blocos += _secao(":warning: Alerta", alerta)
         blocos += _secao(":large_yellow_circle: Variação baixa (anúncio segue no ar)", var)
     if r.avisos:

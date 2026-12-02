@@ -57,6 +57,7 @@ export const ENDPOINTS = {
   cxTiktok: "/api/v1/cx/tiktok",
   fullSlowMoving: "/api/v1/performance/full-slow-moving",
   produtosGap: "/api/v1/performance/produtos-gap",
+  roboAnuncios: "/api/v1/robo-anuncios",
 } as const;
 
 export type EndpointKey = keyof typeof ENDPOINTS;
@@ -117,6 +118,7 @@ const OPERATIONAL_PARAMS: Partial<Record<EndpointKey, ReadonlySet<string>>> = {
   cxTiktok: new Set(["brands", "dias"]),
   fullSlowMoving: new Set([]),
   produtosGap: new Set(["brand", "canal", "comparar", "limite"]),
+  roboAnuncios: new Set(["desde", "ate", "canal", "marca", "modo", "max_linhas"]),
 };
 
 /** Endpoints cujos parametros sao CSV: lista repetida seria lida pela METADE. */
@@ -144,6 +146,8 @@ const ENDPOINT_MAX_BYTES: Partial<Record<EndpointKey, number>> = {
   fullSlowMoving: 2 * 1024 * 1024,
   // `busca` no estoque ML varre ate' 1000 inventarios (default da rota), perto do teto padrao.
   mlFullEstoque: 1024 * 1024,
+  // Ate 31 dias x 2 modos x 5 secoes x `max_linhas` (a tool manda no maximo 100; padrao 20).
+  roboAnuncios: 2 * 1024 * 1024,
 };
 
 /** Unicos parametros que a fonte le como lista (`list[str] = Query`). */

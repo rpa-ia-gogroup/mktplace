@@ -20,6 +20,7 @@ from app.routers import (
     performance,
     performance_oficial,
     regioes,
+    robo_anuncios,
     tiktok_abertos,
     top_produtos,
     chaves_pessoais,
@@ -65,6 +66,7 @@ app.include_router(cx_atendimento.router)
 app.include_router(cx_site.router)
 app.include_router(metas.router)
 app.include_router(alertas.router)
+app.include_router(robo_anuncios.router)
 app.include_router(auth_permitido.router)
 # Top 5 produtos por marca na Gerencial (base consolidada por NF).
 app.include_router(top_produtos.router)

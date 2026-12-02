@@ -167,6 +167,13 @@ marketplaces (`src/marketplace_tower/estoque_anuncios/` no goca-airflow). O DAG 
 pronto; a Torre só valida e monta a DM. Destinatários próprios em `ANUNCIOS_ESTOQUE_DESTINATARIOS`
 (começa só com o dono da Torre). Uma DM por dia e modo (`simulacao` ou `real`).
 
+**Histórico:** antes da DM, o POST grava o relatório inteiro em `audit.robo_anuncios_relatorio`
+(migration 053; um por dia+modo, o último envio vence; `simular=true` não grava; falha de banco só é
+logada e a DM sai igual). `GET /api/v1/robo-anuncios` (`desde`, `ate`, `canal`, `marca`, `modo`)
+devolve contagens e linhas por dia, e o MCP da Torre expõe isso na tool `torre_robo_anuncios`
+(desligou/religou/alertou/não tocou, por dia, canal e marca). A fase 2 do robô manda também
+`religar` e `nao_tocou` (opcionais no schema); com elas a DM ganha a seção "Religou" e o contador de não tocados.
+
 ## Formato das mensagens
 
 As DMs usam blocos do Slack (Block Kit, montados em `app/services/slack_blocks.py`):
