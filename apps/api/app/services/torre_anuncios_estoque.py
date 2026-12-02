@@ -15,6 +15,7 @@ from typing import Literal, Optional
 from pydantic import BaseModel, Field
 
 from app.services import slack_blocks as sb
+from app.services.slack_dm import NOME
 
 CANAIS = {"tiktok": "TikTok", "shopee": "Shopee", "ml": "ML"}
 MARCAS = {"apice": "Ápice", "barbours": "Barbour's", "kokeshi": "Kokeshi", "lescent": "Lescent",
@@ -72,89 +73,119 @@ def _n(v: Optional[float], casas: int = 0) -> str:
     return f"{v:,.{casas}f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
 
+def _dias(v: Optional[float]) -> str:
+    return f"{_n(v, 1)} dia" + ("" if v is not None and v < 2 else "s")
+
+
 def _linha(l: Linha) -> str:
-    curva = l.curva or "sem curva"
+    """Uma linha por SKU, em português de gente: quanto tem, quanto vende, quando acaba."""
     marca = MARCAS.get(l.marca, l.marca)
-    if l.motivo.startswith("componente"):  # kit que cai junto com um componente
+    if l.motivo.startswith("componente"):   # kit que cai junto com um componente
         comp = l.motivo.split()[1] if len(l.motivo.split()) > 1 else "?"
-        return f"• `{l.sku}` {marca} · {curva} — cai junto com `{comp}`"
-    return (f"• `{l.sku}` {marca} · {curva} — {_n(l.estoque)} un · {_n(l.x, 1)}/dia → "
-            f"*{_n(l.cobertura, 1)} dia(s)*")
+        return f"• `{l.sku}` {marca} — kit, sai junto com o `{comp}`"
+    if l.motivo and not l.motivo.startswith("cobertura"):   # não tocados: o motivo é a notícia
+        return f"• `{l.sku}` {marca} — {l.motivo}"
+    return (f"• `{l.sku}` {marca} — {_n(l.estoque)} un pra ~{_n(l.x)}/dia, "
+            f"acaba em *{_dias(l.cobertura)}*")
 
 
-def _secao(titulo: str, linhas: list[Linha]) -> list[dict]:
+def _bloco(titulo: str, linhas: list[Linha], max_linhas: int = MAX_LINHAS) -> list[dict]:
     if not linhas:
         return []
-    # quem cai por cobertura primeiro (mais venda no topo), kits arrastados no fim
-    ordenadas = sorted(linhas, key=lambda l: (l.motivo.startswith("componente"), -(l.x or 0)))
-    corpo = "\n".join(_linha(l) for l in ordenadas[:MAX_LINHAS])
-    if len(ordenadas) > MAX_LINHAS:
-        corpo += f"\n_+{len(ordenadas) - MAX_LINHAS} outros_"
-    return [sb.secao(f"*{titulo} ({len(linhas)})*\n{corpo}")]
+    # quem acaba primeiro no topo, kits arrastados no fim
+    ordenadas = sorted(linhas, key=lambda l: (l.motivo.startswith("componente"), l.cobertura or 0))
+    corpo = "\n".join(_linha(l) for l in ordenadas[:max_linhas])
+    if len(ordenadas) > max_linhas:
+        corpo += f"\n_e mais {len(ordenadas) - max_linhas}_"
+    return [sb.secao(f"*{titulo}*\n{corpo}")]
 
 
-def _execucoes(execs: list[Execucao]) -> list[dict]:
-    """O que o robô fez de verdade, por anúncio: primeiro no topo da DM."""
-    if not execs:
-        return []
-    linhas = []
-    for e in sorted(execs, key=lambda e: (e.resultado == "ok", e.canal, e.acao, e.marca)):
-        icone = ":red_circle: Desligou" if e.acao == "desligar" else ":large_green_circle: Religou"
-        if e.resultado != "ok":
-            icone = ":x: Falhou ao " + e.acao
-        skus = ", ".join(f"`{s}`" for s in e.skus[:4]) or "–"
-        fim = "" if e.resultado == "ok" else f" — _{e.resultado[:120]}_"
-        linhas.append(f"• {icone} · {CANAIS.get(e.canal, e.canal)} {MARCAS.get(e.marca, e.marca)} "
-                      f"`{e.anuncio}` ({skus}){fim}")
-    corpo = "\n".join(linhas[:MAX_LINHAS])
-    if len(linhas) > MAX_LINHAS:
-        corpo += f"\n_+{len(linhas) - MAX_LINHAS} outros_"
-    ok = sum(1 for e in execs if e.resultado == "ok")
-    return [sb.secao(f"*Feito de verdade ({ok} ok, {len(execs) - ok} falha)*\n{corpo}")]
+def _plural(n: int, um: str, varios: str) -> str:
+    return f"{n} {um if n == 1 else varios}"
+
+
+def _feito(r: Relatorio) -> list[dict]:
+    """O que o robô fez de verdade, com os números do plano do dia ao lado."""
+    plano = {(l.marca, l.canal, l.sku): l for l in r.desligar + r.religar}
+    ok = [e for e in r.executado if e.resultado == "ok"]
+    falhou = [e for e in r.executado if e.resultado != "ok"]
+    blocos: list[dict] = []
+    for acao, titulo in (("desligar", ":red_circle: Desliguei"), ("religar", ":large_green_circle: Religuei")):
+        linhas = []
+        for e in (x for x in ok if x.acao == acao):
+            skus = [plano.get((e.marca, e.canal, s)) or Linha(marca=e.marca, canal=e.canal, sku=s) for s in e.skus[:3]]
+            for l in skus:
+                linhas.append(_linha(l) + f" · {CANAIS.get(e.canal, e.canal)}")
+        if linhas:
+            corpo = "\n".join(linhas[:MAX_LINHAS]) + (f"\n_e mais {len(linhas) - MAX_LINHAS}_"
+                                                    if len(linhas) > MAX_LINHAS else "")
+            blocos.append(sb.secao(f"*{titulo}*\n{corpo}"))
+    if falhou:
+        corpo = "\n".join(
+            f"• `{', '.join(e.skus[:3]) or e.anuncio}` {MARCAS.get(e.marca, e.marca)} · {CANAIS.get(e.canal, e.canal)} — "
+            f"não consegui {e.acao}: _{e.resultado.removeprefix('erro:').strip()[:120]}_"
+            for e in falhou[:MAX_LINHAS])
+        blocos.append(sb.secao(f"*:x: Não consegui*\n{corpo}\n_Tento de novo amanhã._"))
+    return blocos
+
+
+def _abertura(r: Relatorio) -> str:
+    """O primeiro parágrafo é a mensagem: o que aconteceu e por quê, como uma pessoa contaria."""
+    risco = len({(l.marca, l.sku) for l in r.alertar})
+    em_risco = (f" Fora isso, tem *{_plural(risco, 'produto', 'produtos')} em risco* de acabar nos próximos dias."
+                if risco else "")
+    if r.modo == "simulacao":
+        n = len({(l.marca, l.canal, l.sku) for l in r.desligar})
+        faria = (f"se estivesse valendo, hoje eu desligaria *{_plural(n, 'produto', 'produtos')}* "
+                 f"que não aguentam nem 2–3 dias de venda." if n else "hoje eu não desligaria nada.")
+        return f"*Fala{NOME}! :wave:*\nAinda estou só simulando, não mexi em nada: {faria}{em_risco}"
+    ok = [e for e in r.executado if e.resultado == "ok"]
+    desl = sum(1 for e in ok if e.acao == "desligar")
+    rel = sum(1 for e in ok if e.acao == "religar")
+    falhou = len(r.executado) - len(ok)
+    partes = []
+    if desl:
+        partes.append(f"desliguei *{_plural(desl, 'anúncio', 'anúncios')}* porque o estoque não aguentava "
+                      f"nem 2–3 dias de venda")
+    if rel:
+        partes.append(f"religuei *{rel}* que voltaram a ter estoque")
+    feito = (" e ".join(partes) + ".") if partes else "não precisei desligar nem religar nada."
+    teste = " (só nos produtos da lista de teste)" if r.modo == "lista" else ""
+    erro = f" {_plural(falhou, 'não deu', 'não deram')} certo, te conto abaixo." if falhou else ""
+    return f"*Fala{NOME}! :wave:*\nHoje{teste} eu {feito}{erro}{em_risco}"
 
 
 def montar(r: Relatorio) -> sb.Mensagem:
-    # as seções por canal são sempre o PLANO (só o TikTok executa, e só em lista/real);
-    # o que foi feito de verdade aparece no topo, a partir de `executado`
-    verbo = "desligaria"
-    resumo = (f"{len(r.desligar)} {verbo}, {len(r.alertar)} em alerta, {r.zerados} zerados (só aviso), "
-              f"{r.ok} ok, {r.sem_base} sem base")
-    titulo = (":robot_face: Robô de anúncios · "
-              + {"simulacao": "simulação", "lista": "teste com lista"}.get(r.modo, "ações")
-              + f" de {r.dia:%d/%m}")
-    blocos: list[dict] = [sb.titulo(titulo)]
-    if r.modo == "simulacao":
-        blocos.append(sb.nota("Simulação: nada foi desligado. É o que o robô faria hoje."))
-    elif r.modo == "lista":
-        blocos.append(sb.nota("Teste com lista: só os anúncios da lista de teste foram mexidos. "
-                              "O resto abaixo é o que o robô faria."))
-    blocos += _execucoes(r.executado)
-    rotulo_rel = ":large_green_circle: Religaria"
-    pares = [(":red_circle: " + verbo.capitalize(), str(len(r.desligar)))]
-    if r.religar:
-        pares.append((rotulo_rel, str(len(r.religar))))
-    pares += [(":warning: Alerta", str(len(r.alertar))),
-              (":black_circle: Zerados (só aviso)", str(r.zerados)),
-              (":white_check_mark: OK", str(r.ok))]
-    blocos.append(sb.campos(*pares))
-    blocos.append(sb.nota(f"{_n(r.sem_base)} sem venda suficiente para calcular"
-                          + (f" · {len(r.nao_tocou)} não tocados" if r.nao_tocou else "")))
-    rotulo_desl = ":red_circle: Desligaria"
+    blocos: list[dict] = [sb.secao(_abertura(r))]
+    blocos += _feito(r)
+    feitos = {(e.marca, e.canal, s) for e in r.executado for s in e.skus}
     canais = list(CANAIS) + sorted(
         {l.canal for l in r.desligar + r.religar + r.alertar + r.variacao_baixa} - set(CANAIS))
     for canal in canais:
         do_canal = lambda ls: [l for l in ls if l.canal == canal]  # noqa: E731
-        desl, rel = do_canal(r.desligar), do_canal(r.religar)
+        # no teste/real, o que já entrou em "Desliguei" não se repete aqui
+        desl = [l for l in do_canal(r.desligar) if (l.marca, l.canal, l.sku) not in feitos]
+        rel = [l for l in do_canal(r.religar) if (l.marca, l.canal, l.sku) not in feitos]
         alerta, var = do_canal(r.alertar), do_canal(r.variacao_baixa)
         if not (desl or rel or alerta or var):
             continue
         blocos.append(sb.divisor())
         blocos.append(sb.secao(f"*{CANAIS.get(canal, canal)}*"))
-        blocos += _secao(rotulo_desl, desl)
-        blocos += _secao(rotulo_rel, rel)
-        blocos += _secao(":warning: Alerta", alerta)
-        blocos += _secao(":large_yellow_circle: Variação baixa (anúncio segue no ar)", var)
-    if r.avisos:
+        rotulo = ("Desligaria" if r.modo == "simulacao" or canal != "tiktok"
+                  else "Também estão no limite (fora da lista de teste)" if r.modo == "lista" else "Desligaria")
+        blocos += _bloco(f":red_circle: {rotulo}", desl)
+        blocos += _bloco(":large_green_circle: Religaria", rel)
+        blocos += _bloco(":warning: Em risco, mas ainda no ar", alerta)
+        blocos += _bloco(":large_yellow_circle: Uma variação acabando (o anúncio segue no ar)", var)
+    if r.nao_tocou:
         blocos.append(sb.divisor())
-        blocos.append(sb.nota(*[f":information_source: {a}" for a in r.avisos]))
-    return sb.Mensagem(texto=f"Robô de anúncios {r.dia:%d/%m}: {resumo}", blocos=sb.limitar(blocos))
+        blocos += _bloco(":raised_hand: Não mexi", r.nao_tocou, max_linhas=8)
+    rodape = [f":package: {_n(r.zerados)} zerados (só aviso) · :white_check_mark: {_n(r.ok)} ok · "
+              f"{_n(r.sem_base)} sem venda suficiente pra calcular"]
+    blocos.append(sb.divisor())
+    blocos.append(sb.nota(*rodape, *[f":information_source: {a}" for a in r.avisos[:9]]))
+    ok = sum(1 for e in r.executado if e.resultado == "ok")
+    resumo = (f"Fala{NOME}! Robô de anúncios {r.dia:%d/%m}: "
+              + (f"{len(r.desligar)} desligaria, {len(r.alertar)} em risco" if r.modo == "simulacao"
+                 else f"{ok} ação(ões) feitas, {len(r.alertar)} em risco"))
+    return sb.Mensagem(texto=resumo, blocos=sb.limitar(blocos))

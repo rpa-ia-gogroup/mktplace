@@ -56,8 +56,9 @@ def test_envia_so_aos_destinatarios_do_robo_com_chave_do_dia(ambiente):
     assert args[1] == ["dono@x.com"]
     assert args[3] == "anuncios-estoque:2026-12-02:simulacao"
     texto = json.dumps(kwargs["blocos"], ensure_ascii=False)
-    assert "Desligaria (2)" in texto and "`20563` Ápice · AA" in texto and "nada foi desligado" in texto
-    assert "cai junto com `20563`" in texto          # kit mostra por que caiu
+    assert "Fala{nome}!" in texto and "só simulando, não mexi em nada" in texto
+    assert ":red_circle: Desligaria*" in texto and "`20563` Ápice —" in texto
+    assert "sai junto com o `20563`" in texto          # kit mostra por que caiu
 
 
 def test_token_errado_401_e_sem_segredo_503(ambiente, monkeypatch):
@@ -91,9 +92,9 @@ def test_entrada_invalida_422(ambiente):
 
 
 def test_muitas_linhas_corta_em_15_e_conta_o_resto():
-    r = tae.Relatorio(dia="2026-12-02", modo="real", desligar=[dict(LINHA, sku=f"S{i}") for i in range(40)])
+    r = tae.Relatorio(dia="2026-12-02", modo="simulacao", desligar=[dict(LINHA, sku=f"S{i}") for i in range(40)])
     texto = json.dumps(tae.montar(r).blocos, ensure_ascii=False)
-    assert "Desligaria (40)" in texto and "+25 outros" in texto
+    assert "desligaria *40 produtos*" in texto and "e mais 25" in texto
 
 
 def test_separa_por_canal_e_kit_arrastado_aponta_o_componente():
@@ -102,7 +103,7 @@ def test_separa_por_canal_e_kit_arrastado_aponta_o_componente():
         dict(LINHA, canal="tiktok", sku="KIT9", motivo="componente T1 desligado no canal")])
     texto = json.dumps(tae.montar(r).blocos, ensure_ascii=False)
     assert texto.index("*TikTok*") < texto.index("`T1`") < texto.index("*Shopee*") < texto.index("`S1`")
-    assert "`KIT9`" in texto and "cai junto com `T1`" in texto and "*ML*" not in texto
+    assert "`KIT9`" in texto and "sai junto com o `T1`" in texto and "*ML*" not in texto
 
 
 def test_modo_lista_mostra_o_que_foi_feito_de_verdade_no_topo():
@@ -112,6 +113,16 @@ def test_modo_lista_mostra_o_que_foi_feito_de_verdade_no_topo():
                                  dict(marca="apice", canal="tiktok", anuncio="98", acao="religar",
                                       resultado="erro: 12052700 produto em revisão", skus=["T2"])])
     texto = json.dumps(tae.montar(r).blocos, ensure_ascii=False)
-    assert "teste com lista" in texto and "Feito de verdade (1 ok, 1 falha)" in texto
-    assert texto.index("Falhou ao religar") < texto.index("Desligou · TikTok") < texto.index("*TikTok*")
-    assert "Desligaria" in texto   # seções por canal seguem sendo o plano
+    assert "só nos produtos da lista de teste" in texto and "desliguei *1 anúncio*" in texto
+    assert "1 não deu certo" in texto
+    assert texto.index("Desliguei*") < texto.index("Não consegui*") < texto.index("não consegui religar")
+    assert "`T1` Ápice —" in texto and "*TikTok*" not in texto   # T1 já está em Desliguei: não repete
+
+
+def test_primeiro_nome_de_quem_recebe():
+    from app.services.slack_dm import com_nome
+    m = tae.montar(tae.Relatorio(dia="2026-12-03", modo="simulacao"))
+    texto, blocos = com_nome(m.texto, m.blocos, {"profile": {"first_name": "João"}})
+    assert texto.startswith("Fala, João!") and "Fala, João!" in json.dumps(blocos, ensure_ascii=False)
+    texto, _ = com_nome(m.texto, m.blocos, {})
+    assert texto.startswith("Fala! Robô")
