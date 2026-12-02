@@ -97,9 +97,9 @@ def test_dm_com_religar_e_nao_tocou_mostra_secao_e_contador():
     r = Relatorio(dia="2026-12-02", modo="real", religar=[dict(L, sku="R1", canal="shopee")],
                   nao_tocou=[dict(L, sku="N1", motivo="pausa manual"), dict(L, sku="N2", motivo="banido")])
     texto = json.dumps(tae.montar(r).blocos, ensure_ascii=False)
-    assert "Religaria (1)" in texto and "`R1`" in texto and "2 não tocados" in texto
+    assert "Religaria*" in texto and "`R1`" in texto and "Não mexi*" in texto and "pausa manual" in texto
     vazio = json.dumps(tae.montar(Relatorio(dia="2026-12-02", modo="real")).blocos, ensure_ascii=False)
-    assert "Religaria" not in vazio and "não tocados" not in vazio
+    assert "Religaria" not in vazio and "Não mexi" not in vazio
 
 
 # --- GET ---

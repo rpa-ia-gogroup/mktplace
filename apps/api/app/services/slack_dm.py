@@ -114,7 +114,8 @@ def enviar_dm_sem_repetir(
     falhas: list[str] = []
     for endereco in destinatarios:
         try:
-            usuario = chamar(token, "users.lookupByEmail", {"email": endereco})["user"]["id"]
+            pessoa = chamar(token, "users.lookupByEmail", {"email": endereco})["user"]
+            usuario = pessoa["id"]
             canal = chamar(token, "conversations.open", {"users": usuario})["channel"]["id"]
             historico = chamar(token, "conversations.history", {
                 "channel": canal,
@@ -124,7 +125,8 @@ def enviar_dm_sem_repetir(
             if _ja_tem_a_chave(historico.get("messages") or [], chave):
                 ja_tinham += 1
                 continue
-            chamar(token, "chat.postMessage", _campos_do_post(canal, texto, blocos, metadata))
+            t, b = com_nome(texto, blocos, pessoa)
+            chamar(token, "chat.postMessage", _campos_do_post(canal, t, b, metadata))
             enviados += 1
         except SlackFalhou as exc:
             falhas.append(str(exc))
@@ -134,6 +136,19 @@ def enviar_dm_sem_repetir(
             f"(enviados={enviados}, ja_tinham={ja_tinham}): {'; '.join(falhas)}"
         )
     return ResultadoEnvio(enviados=enviados, ja_tinham=ja_tinham)
+
+
+#: Marca no texto/blocos trocada por ", <primeiro nome>" de quem recebe ("Fala{NOME}!" -> "Fala, João!").
+NOME = "{nome}"
+
+
+def com_nome(texto: str, blocos: Optional[list[dict]], pessoa: dict) -> tuple[str, Optional[list[dict]]]:
+    perfil = pessoa.get("profile") or {}
+    nome = (perfil.get("first_name") or (perfil.get("real_name") or pessoa.get("real_name") or "").split(" ")[0]).strip()
+    troca = f", {nome}" if nome else ""
+    if blocos is not None and NOME in json.dumps(blocos, ensure_ascii=False):
+        blocos = json.loads(json.dumps(blocos, ensure_ascii=False).replace(NOME, json.dumps(troca)[1:-1]))
+    return texto.replace(NOME, troca), blocos
 
 
 # ---------------------------------------------------------------------------
@@ -190,7 +205,8 @@ def enviar_itens_sem_repetir(
     falhas: list[str] = []
     for endereco in destinatarios:
         try:
-            usuario = chamar(token, "users.lookupByEmail", {"email": endereco})["user"]["id"]
+            pessoa = chamar(token, "users.lookupByEmail", {"email": endereco})["user"]
+            usuario = pessoa["id"]
             canal = chamar(token, "conversations.open", {"users": usuario})["channel"]["id"]
             historico = chamar(token, "conversations.history", {
                 "channel": canal,
@@ -206,7 +222,8 @@ def enviar_itens_sem_repetir(
                                    "event_payload": {"chaves": [i.chave for i in novos]}})
             m = montar(novos)
             texto, blocos = (m.texto, m.blocos) if isinstance(m, Mensagem) else (m, None)
-            chamar(token, "chat.postMessage", _campos_do_post(canal, texto, blocos, metadata))
+            t, b = com_nome(texto, blocos, pessoa)
+            chamar(token, "chat.postMessage", _campos_do_post(canal, t, b, metadata))
             enviados += 1
         except SlackFalhou as exc:
             falhas.append(str(exc))
@@ -216,3 +233,16 @@ def enviar_itens_sem_repetir(
             f"(enviados={enviados}, ja_tinham={ja_tinham}): {'; '.join(falhas)}"
         )
     return ResultadoEnvio(enviados=enviados, ja_tinham=ja_tinham)
+
+
+#: Marca no texto/blocos trocada por ", <primeiro nome>" de quem recebe ("Fala{NOME}!" -> "Fala, João!").
+NOME = "{nome}"
+
+
+def com_nome(texto: str, blocos: Optional[list[dict]], pessoa: dict) -> tuple[str, Optional[list[dict]]]:
+    perfil = pessoa.get("profile") or {}
+    nome = (perfil.get("first_name") or (perfil.get("real_name") or pessoa.get("real_name") or "").split(" ")[0]).strip()
+    troca = f", {nome}" if nome else ""
+    if blocos is not None and NOME in json.dumps(blocos, ensure_ascii=False):
+        blocos = json.loads(json.dumps(blocos, ensure_ascii=False).replace(NOME, json.dumps(troca)[1:-1]))
+    return texto.replace(NOME, troca), blocos
