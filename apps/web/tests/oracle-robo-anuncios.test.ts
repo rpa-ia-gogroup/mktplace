@@ -87,6 +87,7 @@ test("robo_anuncios: ausencia continua ausencia; dia sem relatorio e simulacao s
   assert.ok(env.meta.warnings.some((w: string) => /simulacao/.test(w) && /nenhum anuncio/.test(w)));
   assert.ok(env.meta.warnings.some((w: string) => /cortadas/.test(w)));
   assert.ok(env.data.limitations.some((l: any) => l.topic === "robo_anuncios_simulacao"));
+  assert.ok(env.data.limitations.some((l: any) => l.topic === "robo_anuncios_onde_age" && /Full/.test(l.description)));
 });
 
 test("robo_anuncios: nenhum relatorio no periodo -> lista vazia, aviso, sem fingir zero", async () => {
