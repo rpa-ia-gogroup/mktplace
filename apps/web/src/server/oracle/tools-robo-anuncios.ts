@@ -35,6 +35,13 @@ export const ROBO_SIMULACAO: Limitation = {
     "Modos: 'simulacao' = o que ele faria, nada mexido; 'lista' = teste: so' anuncios com SKU da lista de teste sao mexidos (TikTok primeiro); 'real' = executa. As secoes (desligar, religar...) sao sempre o PLANO do dia; o que foi feito de verdade esta em `executado` (por anuncio, resultado ok ou erro). Para 'quantos desligou de verdade', conte `executado` com resultado ok.",
 };
 
+export const ROBO_ONDE_AGE: Limitation = {
+  topic: "robo_anuncios_onde_age",
+  scope: "Robo de anuncios — onde ele age de verdade",
+  description:
+    "So' o TikTok executa (modo lista ou real): no TikTok nao ha Full, entao desligar o anuncio so' tira o estoque proprio de venda; desligar = desativar o produto inteiro (todas as variacoes), religar = ativar (pode passar por revisao do TikTok). Shopee e ML ficam so' no plano: la' o anuncio do Full e' o MESMO do estoque proprio e pausar derruba o Full junto (testado em 02/12/2026); a alternativa estudada e' zerar so' o estoque proprio do anuncio, e o caminho pelo Bling espera liberacao de escopo da API. Teto de 10 acoes por dia; com o estoque do Bling atrasado (>36h) nada e' executado.",
+};
+
 export const ROBO_SEM_RELATORIO: Limitation = {
   topic: "robo_anuncios_dia_sem_relatorio",
   scope: "Robo de anuncios — historico",
@@ -120,6 +127,7 @@ export const roboAnunciosTool: OracleTool = {
       "Entrada: desde/ate (AAAA-MM-DD; padrao ultimos 7 dias, maximo 31), canal opcional (ml, shopee ou tiktok), marca opcional, modo opcional (simulacao, lista ou real; padrao todos), limite de linhas por secao e por dia (1-100, padrao 20).",
       "Por dia e modo: contagens (desligar, religar, alertar, variacao_baixa, nao_tocou, zerados, sem_base, ok) completas e as linhas filtradas por canal/marca (marca, canal, sku, curva, estoque, venda_diaria_x, cobertura_dias, motivo, anuncios). Dias sem relatorio vem em dias_sem_relatorio (nao e' zero).",
       "Regras do robo: cobertura = estoque Bling / venda diaria X (media dos 5 dias mais recentes com venda nos ultimos 14, ignorando dias abaixo de 40% da mediana e a Black 27-30/11); desliga abaixo de 2 dias (curva A/AA) ou 3 dias (B, C, sem curva); alerta abaixo de 3 (A) ou 5 (demais); kit cai junto quando um componente cai no canal (motivo 'componente X'); anuncio com varias variacoes so' desliga se todas cairem (senao 'variacao_baixa', segue no ar); estoque zerado so' avisa; religa com a mesma regua usando o X congelado do dia em que desligou; so' religa o que o proprio robo desligou.",
+      "Onde age: so' o TikTok executa de verdade (sem Full); Shopee e ML so' plano, porque la' pausar o anuncio derruba o Full junto. Para 'o que fazer no TikTok hoje': use o relatorio mais recente com canal=tiktok — desligar = anuncios a pausar (campo anuncios; kit com motivo 'componente X' cai junto com X), alertar = acaba em poucos dias mas segue no ar (repor/acompanhar), nao_tocou = por que nao mexeu, executado = o que ja' foi feito.",
       "NAO use para estoque Full (use torre_estoque_full) nem para venda por SKU (torre_produtos_gap).",
     ].join(" "),
     inputSchema: roboAnunciosInput,
@@ -190,7 +198,7 @@ export const roboAnunciosTool: OracleTool = {
         ate: p.ate,
         dias,
         dias_sem_relatorio: p.dias_sem_relatorio,
-        limitations: [ROBO_SIMULACAO, ROBO_SEM_RELATORIO, ROBO_FILTRO],
+        limitations: [ROBO_SIMULACAO, ROBO_ONDE_AGE, ROBO_SEM_RELATORIO, ROBO_FILTRO],
       },
     });
     const ultimo = dias[dias.length - 1];
