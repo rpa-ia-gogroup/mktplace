@@ -31,6 +31,8 @@ EVENTO_ORDEM = "torre_ordem_anuncio"
 RECEBIDA, FEITA, RECUSADA = "recebida", "feita", "recusada"
 #: ordem mais velha que isto não é mais lida: robô parado não acorda executando pedido de ontem
 JANELA_HORAS = 6
+#: até onde procurar a mensagem-mãe de uma ordem dada dentro de uma thread (ex.: o relatório de ontem)
+THREADS_HORAS = 72
 MAX_SKUS = 10
 
 _VERBOS = {
@@ -123,55 +125,70 @@ def _responder(chamar: Chamador, token: str, canal: str, ts: str, texto: str, pa
     chamar(token, "chat.postMessage", campos)
 
 
-def _ultima_resposta(chamar: Chamador, token: str, canal: str, ts: str) -> Optional[dict]:
-    """Payload da última resposta do bot nesta thread que fala da ordem (None = ainda não respondi)."""
-    r = chamar(token, "conversations.replies", {"channel": canal, "ts": ts, "limit": "100",
+def _thread(chamar: Chamador, token: str, canal: str, ts: str) -> list[dict]:
+    r = chamar(token, "conversations.replies", {"channel": canal, "ts": ts, "limit": "200",
                                                 "include_all_metadata": "true"})
-    ultimo = None
-    for m in r.get("messages") or []:
+    return [m for m in r.get("messages") or [] if m.get("ts") != ts]   # a 1ª é a própria mensagem-mãe
+
+
+def _estados(respostas: list[dict], mae: str) -> dict[str, dict]:
+    """ts da ordem -> payload da última resposta do bot sobre ela, nesta thread."""
+    out: dict[str, dict] = {}
+    for m in respostas:
         meta = m.get("metadata") or {}
         if meta.get("event_type") == EVENTO_ORDEM:
-            ultimo = meta.get("event_payload") or {}
-    return ultimo
+            payload = meta.get("event_payload") or {}
+            out[payload.get("ordem") or mae] = payload
+    return out
 
 
 def ler_ordens(token: str, canal: str, autorizados: set[str], agora: float,
                chamar: Chamador = _slack) -> list[dict]:
     """Lê o canal, responde o que é novo (recebi / não entendi / não autorizado) e devolve as ordens
-    pendentes, da mais antiga para a mais nova. Levanta `SlackFalhou` se o Slack não responder."""
+    pendentes, da mais antiga para a mais nova. Levanta `SlackFalhou` se o Slack não responder.
+
+    A ordem pode ser uma mensagem solta no canal ou uma resposta dentro de uma thread (o natural é
+    responder ao relatório do dia): por isso as mensagens-mãe são lidas numa janela maior e a idade
+    que conta é a da própria ordem."""
     bot = chamar(token, "auth.test", {})["user_id"]
+    corte = agora - JANELA_HORAS * 3600
     historico = chamar(token, "conversations.history", {
-        "channel": canal, "oldest": f"{agora - JANELA_HORAS * 3600:.6f}", "limit": "100"})
+        "channel": canal, "oldest": f"{agora - THREADS_HORAS * 3600:.6f}", "limit": "200"})
     pendentes: list[dict] = []
-    for m in sorted(historico.get("messages") or [], key=lambda m: float(m.get("ts") or 0)):
-        texto = m.get("text") or ""
-        if m.get("subtype") or m.get("bot_id") or f"<@{bot}>" not in texto:
-            continue
-        if not re.sub(r"<[^>]*>", "", texto).strip():   # só a menção (ex.: quem chamou o bot para o canal)
-            continue
-        ts, quem = m["ts"], m.get("user") or ""
-        resposta = _ultima_resposta(chamar, token, canal, ts) if m.get("reply_count") else None
-        if resposta is None:
-            if quem not in autorizados:
-                # sem citar os autorizados: marcar três pessoas a cada tentativa de outra seria ruído
-                _responder(chamar, token, canal, ts, f":no_entry: <@{quem}>, não executei: por aqui só recebo "
-                           "ordem de quem está autorizado no projeto.", {"estado": RECUSADA})
+    for mae in sorted(historico.get("messages") or [], key=lambda m: float(m.get("ts") or 0)):
+        respostas = (_thread(chamar, token, canal, mae["ts"])
+                     if mae.get("reply_count") and float(mae.get("latest_reply") or 0) >= corte else [])
+        estados = _estados(respostas, mae["ts"])
+        for m in [mae, *respostas]:
+            texto = m.get("text") or ""
+            if float(m.get("ts") or 0) < corte or m.get("subtype") or m.get("bot_id") or f"<@{bot}>" not in texto:
                 continue
-            p = interpretar(texto)
-            if not p.acao:
-                _responder(chamar, token, canal, ts, ajuda(p.duvida), {"estado": RECUSADA})
+            if not re.sub(r"<[^>]*>", "", texto).strip():   # só a menção (ex.: quem chamou o bot para o canal)
                 continue
-            resposta = {"estado": RECEBIDA, "usuario": quem, "acao": p.acao, "skus": ",".join(p.skus),
-                        "marca": p.marca or ""}
-            marca = f" ({p.marca})" if p.marca else ""
-            _responder(chamar, token, canal, ts,
-                       f":eyes: Recebi, <@{quem}>: vou *{FALA[p.acao]}* {_codigos(p.skus)}{marca} no TikTok. "
-                       "Aviso aqui quando terminar.", resposta)
-        if resposta.get("estado") == RECEBIDA:
-            pendentes.append({"ts": ts, "usuario": resposta.get("usuario") or quem, "acao": resposta["acao"],
-                              "skus": [s for s in (resposta.get("skus") or "").split(",") if s],
-                              "marca": resposta.get("marca") or None})
-    return pendentes
+            ts, quem = m["ts"], m.get("user") or ""
+            resposta = estados.get(ts)
+            if resposta is None:
+                if quem not in autorizados:
+                    # sem citar os autorizados: marcar três pessoas a cada tentativa de outra seria ruído
+                    _responder(chamar, token, canal, mae["ts"], f":no_entry: <@{quem}>, não executei: por aqui só "
+                               "recebo ordem de quem está autorizado no projeto.", {"estado": RECUSADA, "ordem": ts})
+                    continue
+                p = interpretar(texto)
+                if not p.acao:
+                    _responder(chamar, token, canal, mae["ts"], ajuda(p.duvida), {"estado": RECUSADA, "ordem": ts})
+                    continue
+                resposta = {"estado": RECEBIDA, "ordem": ts, "usuario": quem, "acao": p.acao,
+                            "skus": ",".join(p.skus), "marca": p.marca or ""}
+                marca = f" ({p.marca})" if p.marca else ""
+                _responder(chamar, token, canal, mae["ts"],
+                           f":eyes: Recebi, <@{quem}>: vou *{FALA[p.acao]}* {_codigos(p.skus)}{marca} no TikTok. "
+                           "Aviso aqui quando terminar.", resposta)
+            if resposta.get("estado") == RECEBIDA:
+                pendentes.append({"ts": ts, "thread": mae["ts"], "usuario": resposta.get("usuario") or quem,
+                                  "acao": resposta["acao"],
+                                  "skus": [x for x in (resposta.get("skus") or "").split(",") if x],
+                                  "marca": resposta.get("marca") or None})
+    return sorted(pendentes, key=lambda o: float(o["ts"]))
 
 
 class ItemResultado(BaseModel):
@@ -185,6 +202,7 @@ class ItemResultado(BaseModel):
 
 class Resultado(BaseModel):
     ts: str = Field(pattern=r"^\d{10}\.\d{6}$")
+    thread: Optional[str] = Field(default=None, pattern=r"^\d{10}\.\d{6}$")   # mensagem-mãe; sem ela, a própria ordem
     usuario: str = Field(pattern=r"^[UW][A-Z0-9]{2,20}$")
     acao: Literal["desligar", "religar", "liberar"]
     simulacao: bool = False
@@ -220,9 +238,10 @@ def texto_resultado(r: Resultado) -> str:
 
 def responder_resultado(token: str, canal: str, r: Resultado, chamar: Chamador = _slack) -> bool:
     """Fecha a ordem na thread. Devolve False se ela já estava fechada (chamada repetida do DAG)."""
-    atual = _ultima_resposta(chamar, token, canal, r.ts)
+    mae = r.thread or r.ts
+    atual = _estados(_thread(chamar, token, canal, mae), mae).get(r.ts)
     if atual is not None and atual.get("estado") != RECEBIDA:
         return False
     mexeu = not r.simulacao and any(i.resultado == "feito" for i in r.itens)
-    _responder(chamar, token, canal, r.ts, texto_resultado(r), {"estado": FEITA}, no_canal=mexeu)
+    _responder(chamar, token, canal, mae, texto_resultado(r), {"estado": FEITA, "ordem": r.ts}, no_canal=mexeu)
     return True

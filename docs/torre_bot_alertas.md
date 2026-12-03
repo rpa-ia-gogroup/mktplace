@@ -219,6 +219,8 @@ Pinheiro e Pedro Lucas Amorim), executa no TikTok e responde na thread.
   6 h do canal, responde "Recebi" (ou a recusa) na thread e devolve as ordens pendentes. O DAG age e
   chama `POST .../ordens/resultado`, que vira a resposta final na thread; se mexeu em anúncio, a
   resposta vai também para o canal. Tempo até o "Recebi": até 5 min.
+- **Onde pedir:** mensagem solta no canal ou resposta dentro de uma thread (por exemplo, respondendo ao
+  relatório do dia). A resposta do bot fica sempre na mesma thread.
 - **Estado:** fica na `metadata` das respostas do bot na thread (`torre_ordem_anuncio`: recebida,
   feita, recusada). Vale a ordem confirmada no "Recebi"; editar a mensagem depois não muda nada.
 - **A ordem manda sobre a regra:** o anúncio mexido por ordem fica travado (Variable

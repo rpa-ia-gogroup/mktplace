@@ -47,26 +47,33 @@ def test_na_duvida_nao_executa(texto, duvida):
 
 
 class _Slack:
-    """Canal de mentira: `mensagens` é o histórico; as respostas do bot entram nas threads."""
+    """Canal de mentira: `mensagens` são as mensagens-mãe; respostas (de gente ou do bot) em `threads`."""
 
-    def __init__(self, mensagens: list[dict]):
+    def __init__(self, mensagens: list[dict], threads: dict[str, list[dict]] | None = None):
         self.mensagens = mensagens
-        self.threads: dict[str, list[dict]] = {}
+        self.threads: dict[str, list[dict]] = threads or {}
         self.postados: list[dict] = []
+        self.relogio = 1796329900.0
 
     def __call__(self, _token: str, metodo: str, campos: dict) -> dict:
         if metodo == "auth.test":
             return {"ok": True, "user_id": BOT}
         if metodo == "conversations.history":
-            assert campos["oldest"] == f"{AGORA - 6 * 3600:.6f}"
-            return {"ok": True, "messages": [dict(m, reply_count=len(self.threads.get(m["ts"], [])))
-                                             for m in reversed(self.mensagens)]}   # o Slack devolve a mais nova primeiro
+            assert campos["oldest"] == f"{AGORA - 72 * 3600:.6f}"
+            maes = []
+            for m in reversed(self.mensagens):   # o Slack devolve a mais nova primeiro
+                t = self.threads.get(m["ts"], [])
+                maes.append(dict(m, reply_count=len(t), latest_reply=t[-1]["ts"]) if t else m)
+            return {"ok": True, "messages": maes}
         if metodo == "conversations.replies":
-            return {"ok": True, "messages": [{"ts": campos["ts"]}] + self.threads.get(campos["ts"], [])}
+            mae = next(m for m in self.mensagens if m["ts"] == campos["ts"])
+            return {"ok": True, "messages": [mae] + self.threads.get(campos["ts"], [])}
         assert metodo == "chat.postMessage"
         self.postados.append(campos)
+        self.relogio += 1
         self.threads.setdefault(campos["thread_ts"], []).append(
-            {"bot_id": "B1", "text": campos["text"], "metadata": json.loads(campos["metadata"])})
+            {"ts": f"{self.relogio:.6f}", "bot_id": "B1", "text": campos["text"],
+             "metadata": json.loads(campos["metadata"])})
         return {"ok": True}
 
 
@@ -85,8 +92,8 @@ def test_le_o_canal_responde_o_novo_e_devolve_o_pendente():
         _msg("1796329000.000700", DONO, f"<@{BOT}>"),                                 # só chamou o bot
     ])
     ordens = o.ler_ordens("t", "C1", {DONO, NATH}, AGORA, chamar=slack)
-    assert ordens == [{"ts": "1796329000.000100", "usuario": DONO, "acao": "desligar", "skus": ["40159"],
-                      "marca": "kokeshi"}]
+    assert ordens == [{"ts": "1796329000.000100", "thread": "1796329000.000100", "usuario": DONO,
+                      "acao": "desligar", "skus": ["40159"], "marca": "kokeshi"}]
     recebi, recusa, duvida = slack.postados
     assert recebi["thread_ts"] == "1796329000.000100" and "reply_broadcast" not in recebi
     assert f"Recebi, <@{DONO}>" in recebi["text"] and "*tirar do ar* `40159` (kokeshi)" in recebi["text"]
@@ -102,7 +109,7 @@ def test_le_o_canal_responde_o_novo_e_devolve_o_pendente():
 def test_resultado_fecha_a_ordem_uma_vez_e_avisa_o_canal_quando_mexeu():
     slack = _Slack([_msg("1796329000.000100", DONO, f"<@{BOT}> retirar 40159 KIT150")])
     (ordem,) = o.ler_ordens("t", "C1", {DONO}, AGORA, chamar=slack)
-    r = o.Resultado(ts=ordem["ts"], usuario=DONO, acao="desligar", itens=[
+    r = o.Resultado(ts=ordem["ts"], thread=ordem["thread"], usuario=DONO, acao="desligar", itens=[
         dict(sku="40159", nome="Kit Renovadores", marca="kokeshi", resultado="feito", detalhe="saiu do ar (2 anúncios)."),
         dict(sku="KIT150", resultado="nao", detalhe="não achei esse código no TikTok.")])
     assert o.responder_resultado("t", "C1", r, chamar=slack) is True
@@ -113,6 +120,25 @@ def test_resultado_fecha_a_ordem_uma_vez_e_avisa_o_canal_quando_mexeu():
     assert ":raised_hand: `KIT150`: não achei" in final["text"]
     assert o.responder_resultado("t", "C1", r, chamar=slack) is False and len(slack.postados) == 2   # retry do DAG
     assert o.ler_ordens("t", "C1", {DONO}, AGORA, chamar=slack) == []                                 # fechada
+
+
+def test_ordem_dada_dentro_da_thread_do_relatorio_vale_e_a_resposta_fica_na_thread():
+    relatorio = _msg("1796250000.000100", "", "Fala, time!", bot_id="B1")            # relatório de ontem (22 h atrás)
+    velha = _msg("1796251000.000100", DONO, f"<@{BOT}> retirar 11111")                # resposta de ontem: fora da janela
+    nova1 = _msg("1796329000.000100", NATH, f"<@{BOT}> voltar KIT150")
+    nova2 = _msg("1796329000.000200", DONO, f"<@{BOT}> retirar 40159")
+    slack = _Slack([relatorio], {relatorio["ts"]: [velha, nova1, nova2]})
+    ordens = o.ler_ordens("t", "C1", {DONO, NATH}, AGORA, chamar=slack)
+    assert [(x["ts"], x["thread"], x["acao"], x["skus"]) for x in ordens] == [
+        (nova1["ts"], relatorio["ts"], "religar", ["KIT150"]), (nova2["ts"], relatorio["ts"], "desligar", ["40159"])]
+    assert [p["thread_ts"] for p in slack.postados] == [relatorio["ts"]] * 2          # os dois "Recebi" na thread
+    # fechar uma não fecha a outra, mesmo na mesma thread
+    r = o.Resultado(ts=nova1["ts"], thread=relatorio["ts"], usuario=NATH, acao="religar", itens=[
+        dict(sku="KIT150", resultado="feito", detalhe="voltou ao ar (1 anúncio).")])
+    assert o.responder_resultado("t", "C1", r, chamar=slack) is True
+    assert slack.postados[-1]["thread_ts"] == relatorio["ts"]
+    assert [x["ts"] for x in o.ler_ordens("t", "C1", {DONO, NATH}, AGORA, chamar=slack)] == [nova2["ts"]]
+    assert o.responder_resultado("t", "C1", r, chamar=slack) is False and len(slack.postados) == 3
 
 
 def test_simulacao_e_erro_geral_nao_vao_para_o_canal():
