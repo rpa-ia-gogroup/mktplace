@@ -367,9 +367,9 @@ def _canal_das_ordens(x_alerta_token: Optional[str]) -> tuple[str, str]:
 def ler_ordens_anuncios_estoque(
     x_alerta_token: Optional[str] = Header(None, alias="X-Alerta-Token"),
 ) -> dict:
-    """Ordens dadas ao robô no canal do projeto (`@Torre retirar 40159`). O DAG de ordens chama de
-    tempos em tempos: a Torre responde na thread o que é novo e devolve o que falta executar. Só
-    vale ordem de quem está em `ANUNCIOS_ESTOQUE_ORDENS_AUTORIZADOS`."""
+    """Ordens ao robô confirmadas no canal do projeto (clique em Confirmar no cartão do agente). O DAG
+    de ordens chama de tempos em tempos: a Torre devolve o que falta executar e recusa na thread a
+    confirmação de quem não está em `ANUNCIOS_ESTOQUE_ORDENS_AUTORIZADOS`."""
     token, canal = _canal_das_ordens(x_alerta_token)
     autorizados = {u.strip() for u in settings.anuncios_estoque_ordens_autorizados.split(",") if u.strip()}
     try:
