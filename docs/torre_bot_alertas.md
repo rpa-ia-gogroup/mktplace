@@ -198,6 +198,43 @@ padrão no `config.py`; o bot Torre precisa ser membro do canal):
   9h30: se não há relatório de hoje no histórico, avisa o canal, uma vez por dia. Sem conseguir ler o
   histórico responde 503 e não alarma.
 
+## Ordens ao robô de anúncios pelo Slack (03/12/2026)
+
+Pedido do usuário: o bot também recebe ordem no `#proj-ttk-liga-desliga`, de quem está autorizado
+(`ANUNCIOS_ESTOQUE_ORDENS_AUTORIZADOS`, ids do Slack; padrão no `config.py`: João Gabriel, Nathalia
+Pinheiro e Pedro Lucas Amorim), executa no TikTok e responde na thread.
+
+| Ordem | O que faz |
+|---|---|
+| `@Torre retirar 40159` | tira do ar no TikTok e deixa fora até alguém mandar voltar |
+| `@Torre voltar 40159` | volta ao ar; o robô das 8h não desliga de novo sozinho |
+| `@Torre liberar 40159` | devolve o produto ao robô, que volta a decidir pelo estoque |
+
+- **Formato estreito de propósito:** depois da menção vem o verbo (aceita sinônimos: tirar, desligar,
+  pausar, religar, ligar, ativar, destravar...) e só códigos de SKU (até 10), marca e palavras de
+  ligação. Qualquer outra palavra = "não entendi" e o bot ensina o formato, sem executar. Código só
+  de letras vai em maiúsculas. Código que existe em mais de uma marca pede a marca.
+- **Ordem, não conversa:** o verbo vale no infinitivo ou no imperativo (`retirar`, `retira`, `retire`);
+  "desligou" e "tirou" não executam. Pergunta também não (`@Torre retira o 40159?`), a não ser o
+  pedido educado (`@Torre pode retirar o 40159?`). Mensagem de bot ou de aplicativo não é lida.
+  Vale a ordem escrita no canal, numa thread (mesmo com "enviar também ao canal") ou com anexo.
+- **Como funciona:** não há evento do Slack nem segredo novo. O DAG `marketplace_estoque_anuncios_ordens`
+  (Airflow, a cada 5 min) chama `POST /api/v1/alertas/anuncios-estoque/ordens`: a Torre lê as últimas
+  6 h do canal, responde "Recebi" (ou a recusa) na thread e devolve as ordens pendentes. O DAG age e
+  chama `POST .../ordens/resultado`, que vira a resposta final na thread; se mexeu em anúncio, a
+  resposta vai também para o canal. Tempo até o "Recebi": até 5 min.
+- **Onde pedir:** mensagem solta no canal ou resposta dentro de uma thread (por exemplo, respondendo ao
+  relatório do dia). A resposta do bot fica sempre na mesma thread.
+- **Estado:** fica na `metadata` das respostas do bot na thread (`torre_ordem_anuncio`: recebida,
+  feita, recusada). Vale a ordem confirmada no "Recebi"; editar a mensagem depois não muda nada.
+- **A ordem manda sobre a regra:** o anúncio mexido por ordem fica travado (Variable
+  `ROBO_ANUNCIOS_TRAVAS` no Airflow) e o robô das 8h não toca nele até mandarem liberar. Os travados
+  aparecem todo dia nos avisos do relatório.
+- **Cuidados:** só TikTok; só mexe no anúncio cujo status leu; banido/em revisão não é tocado; não
+  tira do ar um anúncio inteiro por causa de uma variação quando as outras têm saldo.
+- **Modo:** `"ordens_modo"` na Variable `ROBO_ANUNCIOS_CFG`: `simulacao` (padrão: responde o que faria,
+  não mexe) ou `real`.
+
 ## Formato das mensagens
 
 As DMs usam blocos do Slack (Block Kit, montados em `app/services/slack_blocks.py`):

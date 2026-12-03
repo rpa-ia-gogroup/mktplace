@@ -41,7 +41,13 @@ from app.services import datamart_leitura, robo_anuncios_historico
 from app.services import full_impacto_service as impacto_svc
 from app.services import full_slow_moving_service as slow_svc
 from app.services import oportunidades_service as oport_svc
-from app.services import torre_alertas, torre_anuncios_estoque, torre_expedicao_dia, torre_report
+from app.services import (
+    torre_alertas,
+    torre_anuncios_estoque,
+    torre_anuncios_ordens,
+    torre_expedicao_dia,
+    torre_report,
+)
 from app.services.alerta_vencidos import EVENTO, avaliar
 from app.services.slack_dm import (
     Item,
@@ -344,3 +350,45 @@ def vigiar_anuncios_estoque(
         raise HTTPException(502, "Slack recusou o envio.") from None
     corpo.update(enviados=int(postou), ja_tinham=int(not postou))
     return corpo
+
+
+def _canal_das_ordens(x_alerta_token: Optional[str]) -> tuple[str, str]:
+    if not settings.alerta_webhook_secret.get_secret_value():
+        raise HTTPException(503, "Alerta nao configurado.")
+    if not _autorizado(x_alerta_token):
+        raise HTTPException(401, "Nao autorizado.")
+    token, canal = settings.slack_bot_token.get_secret_value(), settings.anuncios_estoque_canal_tiktok
+    if not (token and canal):
+        raise HTTPException(503, "Envio nao configurado.")
+    return token, canal
+
+
+@router.post("/anuncios-estoque/ordens")
+def ler_ordens_anuncios_estoque(
+    x_alerta_token: Optional[str] = Header(None, alias="X-Alerta-Token"),
+) -> dict:
+    """Ordens dadas ao robô no canal do projeto (`@Torre retirar 40159`). O DAG de ordens chama de
+    tempos em tempos: a Torre responde na thread o que é novo e devolve o que falta executar. Só
+    vale ordem de quem está em `ANUNCIOS_ESTOQUE_ORDENS_AUTORIZADOS`."""
+    token, canal = _canal_das_ordens(x_alerta_token)
+    autorizados = {u.strip() for u in settings.anuncios_estoque_ordens_autorizados.split(",") if u.strip()}
+    try:
+        ordens = torre_anuncios_ordens.ler_ordens(token, canal, autorizados, datetime.now(timezone.utc).timestamp())
+    except SlackFalhou as exc:
+        logger.warning("anuncios-estoque/ordens: Slack falhou (%s)", exc)
+        raise HTTPException(502, "Slack nao respondeu.") from None
+    return {"ordens": ordens}
+
+
+@router.post("/anuncios-estoque/ordens/resultado")
+def fechar_ordem_anuncios_estoque(
+    resultado: torre_anuncios_ordens.Resultado,
+    x_alerta_token: Optional[str] = Header(None, alias="X-Alerta-Token"),
+) -> dict:
+    """O DAG conta o que fez com a ordem: vira resposta na thread (e no canal, se mexeu em anúncio)."""
+    token, canal = _canal_das_ordens(x_alerta_token)
+    try:
+        return {"postou": torre_anuncios_ordens.responder_resultado(token, canal, resultado)}
+    except SlackFalhou as exc:
+        logger.warning("anuncios-estoque/ordens/resultado: Slack falhou (%s)", exc)
+        raise HTTPException(502, "Slack recusou o envio.") from None

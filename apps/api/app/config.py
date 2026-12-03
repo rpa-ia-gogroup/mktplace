@@ -301,6 +301,9 @@ class Settings(BaseSettings):
     #: Canal do Slack do projeto (#proj-ttk-liga-desliga): recebe o recorte TikTok do relatório e os
     #: erros do robô. O bot Torre precisa ser membro. Vazio = só as DMs.
     anuncios_estoque_canal_tiktok: str = "C0CPD2S62MA"
+    #: Quem pode dar ordem ao robô nesse canal (ids do Slack, separados por vírgula): João Gabriel,
+    #: Nathalia Pinheiro e Pedro Lucas Amorim (usuário, 03/12). Vazio = ninguém.
+    anuncios_estoque_ordens_autorizados: str = "U0C4YRF3EFR,U0CAQP16HAT,U0CAQP3QWT1"
 
     # ------------------------------------------------------------------
     # Login Google (AUTH-GOOGLE-2) — gate de sessao (app/gate_sessao.py)
