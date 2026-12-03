@@ -298,6 +298,9 @@ class Settings(BaseSettings):
     #: Robô de anúncios por estoque (rota /alertas/anuncios-estoque): e-mails do Slack,
     #: separados por vírgula. Começa só com o dono da Torre; vazia = rota desligada (503).
     anuncios_estoque_destinatarios: str = ""
+    #: Canal do Slack do projeto (#proj-ttk-liga-desliga): recebe o recorte TikTok do relatório e os
+    #: erros do robô. O bot Torre precisa ser membro. Vazio = só as DMs.
+    anuncios_estoque_canal_tiktok: str = "C0CPD2S62MA"
 
     # ------------------------------------------------------------------
     # Login Google (AUTH-GOOGLE-2) — gate de sessao (app/gate_sessao.py)

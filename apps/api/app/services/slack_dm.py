@@ -16,7 +16,8 @@ mensagem a cada 15 min.
 
 Escopos do bot: `users:read.email` (`users.lookupByEmail`), `im:write`
 (`conversations.open`), `im:history` (`conversations.history`) e `chat:write`
-(`chat.postMessage`). O token nunca entra em mensagem de erro.
+(`chat.postMessage`). Em canal (`postar_no_canal_sem_repetir`): `channels:history` e o bot
+como membro. O token nunca entra em mensagem de erro.
 """
 from __future__ import annotations
 
@@ -149,6 +150,32 @@ def com_nome(texto: str, blocos: Optional[list[dict]], pessoa: dict) -> tuple[st
     if blocos is not None and NOME in json.dumps(blocos, ensure_ascii=False):
         blocos = json.loads(json.dumps(blocos, ensure_ascii=False).replace(NOME, json.dumps(troca)[1:-1]))
     return texto.replace(NOME, troca), blocos
+
+
+def postar_no_canal_sem_repetir(
+    token: str,
+    canal: str,
+    texto: str,
+    chave: str,
+    *,
+    blocos: Optional[list[dict]] = None,
+    chamar: Chamador = _slack,
+) -> bool:
+    """Posta num canal (id `C...`) se a `chave` nao estiver no historico recente. Devolve se postou.
+
+    Mesma regra das DMs: historico ilegivel = nada postado (`SlackFalhou`).
+    """
+    historico = chamar(token, "conversations.history", {
+        "channel": canal,
+        "limit": str(HISTORICO_ITENS_LIMITE),
+        "include_all_metadata": "true",
+    })
+    if _ja_tem_a_chave(historico.get("messages") or [], chave):
+        return False
+    t, b = com_nome(texto, blocos, {"profile": {"first_name": "time"}})   # "Fala{NOME}!" -> "Fala, time!"
+    metadata = json.dumps({"event_type": EVENTO_METADATA, "event_payload": {"chave": chave}})
+    chamar(token, "chat.postMessage", _campos_do_post(canal, t, b, metadata))
+    return True
 
 
 # ---------------------------------------------------------------------------

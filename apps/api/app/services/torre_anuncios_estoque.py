@@ -7,6 +7,10 @@ Aqui só se valida a entrada e se monta a DM do bot "Torre": nenhuma regra mora 
 Uma DM por dia e modo (chave `anuncios-estoque:<dia>:<modo>`): o DAG pode repetir sem duplicar.
 Se o robô agiu, a chave leva o que ele fez: uma 2ª rodada no dia com ação nova avisa de novo.
 O relatório também é gravado (`robo_anuncios_historico.py`) para o MCP responder por dia/canal/marca.
+
+Canal do projeto (usuário, 03/12): o TikTok é o primeiro a agir sozinho, então tudo dele vai também
+para o #proj-ttk-liga-desliga: o recorte TikTok do relatório (desligou, religou, não conseguiu,
+avisos) e qualquer erro que pare o robô (`Erro`, rota `/alertas/anuncios-estoque/erro`).
 """
 from __future__ import annotations
 
@@ -63,6 +67,43 @@ class Relatorio(BaseModel):
     ok: int = 0
     avisos: list[str] = Field(default_factory=list, max_length=20)
     executado: list[Execucao] = Field(default_factory=list, max_length=500)
+
+
+class Erro(BaseModel):
+    """O robô parou com erro em alguma etapa: o DAG avisa e levanta a falha de novo."""
+    dia: date
+    etapa: str = Field(max_length=80)
+    erro: str = Field(max_length=400)
+    tentativa: int = Field(default=1, ge=1, le=50)
+    tentativas: int = Field(default=1, ge=1, le=50)
+    agiu: bool = False   # pode já ter mexido em anúncio antes de parar
+
+
+def chave_erro(e: Erro) -> str:
+    """Cada tentativa avisa uma vez; a mesma chamada repetida não duplica."""
+    resumo = hashlib.sha1(f"{e.etapa}|{e.erro}".encode()).hexdigest()[:10]
+    return f"anuncios-estoque-erro:{e.dia.isoformat()}:{e.tentativa}:{resumo}"
+
+
+def montar_erro(e: Erro) -> sb.Mensagem:
+    agiu = (":warning: *Posso já ter mexido em anúncio antes de parar*: vale conferir no canal de venda."
+            if e.agiu else "Nesta tentativa não cheguei a mexer em nenhum anúncio.")
+    de_novo = (f"Tento de novo daqui a pouco (tentativa {e.tentativa} de {e.tentativas})."
+               if e.tentativa < e.tentativas else "Não tento mais hoje: alguém precisa olhar o Airflow.")
+    detalhe = e.erro.replace("`", "'")   # não fecha o bloco de código do Slack
+    md = (f":x: *O robô de anúncios parou com erro* ({e.dia:%d/%m}) na etapa _{e.etapa}_.\n"
+          f"{agiu} {de_novo}\n```{detalhe}```")
+    return sb.Mensagem(texto=f"Robô de anúncios {e.dia:%d/%m}: parou com erro na etapa {e.etapa}",
+                       blocos=[sb.secao(md)])
+
+
+def recorte(r: Relatorio, canal: str) -> Relatorio:
+    """Só um canal de venda: linhas, ações e avisos (os que citam outro canal ficam de fora)."""
+    outros = tuple(f" {c}/" for c in CANAIS if c != canal)   # avisos de status: "... anúncios ml/barbours ..."
+    listas = ("desligar", "religar", "alertar", "variacao_baixa", "nao_tocou", "executado")
+    return r.model_copy(update={
+        **{nome: [x for x in getattr(r, nome) if x.canal == canal] for nome in listas},
+        "avisos": [a for a in r.avisos if not any(o in a for o in outros)]})
 
 
 def chave(r: Relatorio) -> str:
@@ -169,7 +210,8 @@ def _abertura(r: Relatorio) -> str:
     return f"*Fala{NOME}! :wave:*\nHoje{teste} eu {feito}{erro}{em_risco}"
 
 
-def montar(r: Relatorio) -> sb.Mensagem:
+def montar(r: Relatorio, contadores: bool = True) -> sb.Mensagem:
+    """`contadores=False` no recorte de um canal: zerados/ok/sem venda são do dia inteiro, todos os canais."""
     blocos: list[dict] = [sb.secao(_abertura(r))]
     blocos += _feito(r)
     feitos = {(e.marca, e.canal, s) for e in r.executado for s in e.skus}
@@ -195,9 +237,11 @@ def montar(r: Relatorio) -> sb.Mensagem:
         blocos.append(sb.divisor())
         blocos += _bloco(":raised_hand: Não mexi", r.nao_tocou, max_linhas=8)
     rodape = [f":package: {_n(r.zerados)} zerados (só aviso) · :white_check_mark: {_n(r.ok)} ok · "
-              f"{_n(r.sem_base)} sem venda suficiente pra calcular"]
-    blocos.append(sb.divisor())
-    blocos.append(sb.nota(*rodape, *[f":information_source: {a}" for a in r.avisos[:9]]))
+              f"{_n(r.sem_base)} sem venda suficiente pra calcular"] if contadores else []
+    notas = rodape + [f":information_source: {a}" for a in r.avisos[:9]]
+    if notas:
+        blocos.append(sb.divisor())
+        blocos.append(sb.nota(*notas))
     ok = sum(1 for e in r.executado if e.resultado == "ok")
     resumo = (f"Fala{NOME}! Robô de anúncios {r.dia:%d/%m}: "
               + (f"{len(r.desligar)} desligaria, {len(r.alertar)} em risco" if r.modo == "simulacao"
