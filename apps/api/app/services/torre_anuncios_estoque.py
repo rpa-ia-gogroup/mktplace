@@ -5,10 +5,12 @@ dos marketplaces, e manda o resultado para a rota `POST /api/v1/alertas/anuncios
 Aqui só se valida a entrada e se monta a DM do bot "Torre": nenhuma regra mora aqui.
 
 Uma DM por dia e modo (chave `anuncios-estoque:<dia>:<modo>`): o DAG pode repetir sem duplicar.
+Se o robô agiu, a chave leva o que ele fez: uma 2ª rodada no dia com ação nova avisa de novo.
 O relatório também é gravado (`robo_anuncios_historico.py`) para o MCP responder por dia/canal/marca.
 """
 from __future__ import annotations
 
+import hashlib
 from datetime import date
 from typing import Literal, Optional
 
@@ -64,7 +66,13 @@ class Relatorio(BaseModel):
 
 
 def chave(r: Relatorio) -> str:
-    return f"anuncios-estoque:{r.dia.isoformat()}:{r.modo}"
+    """Sem ação: uma DM por dia e modo. Com ação: a chave muda quando muda o que foi feito, para
+    uma rodada nova no mesmo dia (disparo manual depois da das 8h) não ficar sem aviso."""
+    base = f"anuncios-estoque:{r.dia.isoformat()}:{r.modo}"
+    if not r.executado:
+        return base
+    feito = sorted(f"{e.marca}|{e.canal}|{e.anuncio}|{e.acao}|{e.resultado == 'ok'}" for e in r.executado)
+    return f"{base}:{hashlib.sha1(';'.join(feito).encode()).hexdigest()[:10]}"
 
 
 def _n(v: Optional[float], casas: int = 0) -> str:
@@ -81,7 +89,7 @@ def _linha(l: Linha) -> str:
     """Uma linha por SKU, em português de gente: quanto tem, quanto vende, quando acaba."""
     marca = MARCAS.get(l.marca, l.marca)
     if l.motivo.startswith("componente"):   # kit que cai junto com um componente
-        comp = l.motivo.split()[1] if len(l.motivo.split()) > 1 else "?"
+        comp = l.motivo[len("componente"):].split(" desligado")[0].strip() or "?"   # pode ser "A, B"
         return f"• `{l.sku}` {marca} — kit, sai junto com o `{comp}`"
     if l.motivo and not l.motivo.startswith("cobertura"):   # não tocados: o motivo é a notícia
         return f"• `{l.sku}` {marca} — {l.motivo}"
@@ -111,11 +119,16 @@ def _feito(r: Relatorio) -> list[dict]:
     falhou = [e for e in r.executado if e.resultado != "ok"]
     blocos: list[dict] = []
     for acao, titulo in (("desligar", ":red_circle: Desliguei"), ("religar", ":large_green_circle: Religuei")):
-        linhas = []
+        linhas, vistos = [], set()
         for e in (x for x in ok if x.acao == acao):
-            skus = [plano.get((e.marca, e.canal, s)) or Linha(marca=e.marca, canal=e.canal, sku=s) for s in e.skus[:3]]
-            for l in skus:
-                linhas.append(_linha(l) + f" · {CANAIS.get(e.canal, e.canal)}")
+            for s in e.skus[:3] or [e.anuncio]:
+                if (e.marca, e.canal, s) in vistos:   # SKU em 2 anúncios: uma linha só
+                    continue
+                vistos.add((e.marca, e.canal, s))
+                l = plano.get((e.marca, e.canal, s))
+                # sem linha no plano (feito numa rodada anterior do dia): só o SKU, sem número inventado
+                texto = _linha(l) if l else f"• `{s}` {MARCAS.get(e.marca, e.marca)}"
+                linhas.append(f"{texto} · {CANAIS.get(e.canal, e.canal)}")
         if linhas:
             corpo = "\n".join(linhas[:MAX_LINHAS]) + (f"\n_e mais {len(linhas) - MAX_LINHAS}_"
                                                     if len(linhas) > MAX_LINHAS else "")
@@ -149,7 +162,8 @@ def _abertura(r: Relatorio) -> str:
                       f"nem 2–3 dias de venda")
     if rel:
         partes.append(f"religuei *{rel}* que voltaram a ter estoque")
-    feito = (" e ".join(partes) + ".") if partes else "não precisei desligar nem religar nada."
+    # sem ação o texto é neutro: pode ter sido o teto ou o Bling atrasado (o motivo vai nos avisos)
+    feito = (" e ".join(partes) + ".") if partes else "não mexi em nenhum anúncio."
     teste = " (só nos produtos da lista de teste)" if r.modo == "lista" else ""
     erro = f" {_plural(falhou, 'não deu', 'não deram')} certo, te conto abaixo." if falhou else ""
     return f"*Fala{NOME}! :wave:*\nHoje{teste} eu {feito}{erro}{em_risco}"
