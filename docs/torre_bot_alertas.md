@@ -192,6 +192,11 @@ padrão no `config.py`; o bot Torre precisa ser membro do canal):
   suficiente) e os avisos do Airflow (kits pela API ou tabela antiga, curva ABC pela cópia, status não
   lido, carga atrasada) não vão mais para o Slack, nem na DM nem no canal. Continuam gravados no
   histórico (`audit.robo_anuncios_relatorio`) e aparecem no MCP `torre_robo_anuncios`.
+- **O que entra no lugar do rodapé:** o Airflow separa o que quem lê precisa saber. `sem_acao` é o
+  motivo de nada ter sido executado num dia de valer (Bling atrasado, sem curva, teto) e vira a
+  primeira frase ("Hoje não mexi em nada: o estoque do Bling está atrasado."). `recados` são frases
+  que entram logo abaixo da abertura: produtos travados por ordem, anúncios que seguem desligados
+  pelo robô, ações aceitas pelo canal que ainda não aparecem no status.
 - **Tabela longa:** o Slack mostra umas 8 linhas e recolhe o resto ("Abrir tabela completa"). Acima
   disso a mensagem leva uma nota dizendo quantas linhas são. As linhas vão na ordem do número da
   coluna "Acaba em" (na saída somada, o da soma).
@@ -241,8 +246,8 @@ Pinheiro e Pedro Lucas Amorim), executa no TikTok e responde na thread.
   feita, recusada). Vale a ordem confirmada no "Recebi"; editar a mensagem depois não muda nada.
 - **A ordem manda sobre a regra:** o anúncio mexido por ordem fica travado (Variable
   `ROBO_ANUNCIOS_TRAVAS` no Airflow) e o robô das 8h não toca nele até mandarem liberar. Os travados
-  vão todo dia nos avisos do relatório (histórico e MCP). Na mensagem do Slack os avisos não aparecem
-  mais: antes de ligar o modo real, os travados precisam virar linha da tabela.
+  vão todo dia nos avisos do relatório (histórico e MCP) e na mensagem do Slack, logo abaixo da
+  abertura (campo `recados`).
 - **Cuidados:** só TikTok; só mexe no anúncio cujo status leu; banido/em revisão não é tocado; não
   tira do ar um anúncio inteiro por causa de uma variação quando as outras têm saldo.
 - **Modo:** `"ordens_modo"` na Variable `ROBO_ANUNCIOS_CFG`: `simulacao` (padrão: responde o que faria,

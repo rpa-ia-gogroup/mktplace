@@ -79,6 +79,11 @@ class Relatorio(BaseModel):
     sem_base: int = 0
     ok: int = 0
     avisos: list[str] = Field(default_factory=list, max_length=20)
+    # O Airflow separa o que quem lê precisa saber: `sem_acao` é por que nada foi executado num dia de
+    # valer (abre a mensagem) e `recados` são frases que entram logo abaixo (travados por ordem, o que
+    # segue desligado pelo robô). O resto de `avisos` (kits, curva pela cópia...) fica só no histórico.
+    sem_acao: Optional[str] = Field(default=None, max_length=200)
+    recados: list[str] = Field(default_factory=list, max_length=6)
     executado: list[Execucao] = Field(default_factory=list, max_length=500)
     rodada: Optional[str] = Field(default=None, max_length=40)   # só em disparo manual do DAG
 
@@ -294,11 +299,16 @@ def _abertura(r: Relatorio) -> str:
     risco = len({(l.marca, l.sku) for l in r.alertar})
     em_risco = (f" Fora isso, tem *{_plural(risco, 'produto', 'produtos')} em risco* de acabar nos próximos dias."
                 if risco else "")
+    recados = "".join(f"\n• {x[:300]}" for x in r.recados)   # logo abaixo da abertura, nos dois layouts
     if r.modo == "simulacao":
         n = len({(l.marca, l.canal, l.sku) for l in r.desligar})
+        if r.sem_acao:   # dia de valer que virou simulação (Bling atrasado, sem curva): o porquê vem primeiro
+            faria = (f"Se estivesse tudo certo, eu desligaria *{_plural(n, 'produto', 'produtos')}* que não "
+                     f"aguentam nem 2–3 dias de venda." if n else "De todo jeito, hoje eu não desligaria nada.")
+            return f"*Fala{NOME}! :wave:*\nHoje não mexi em nada: {r.sem_acao}. {faria}{em_risco}{recados}"
         faria = (f"se estivesse valendo, hoje eu desligaria *{_plural(n, 'produto', 'produtos')}* "
                  f"que não aguentam nem 2–3 dias de venda." if n else "hoje eu não desligaria nada.")
-        return f"*Fala{NOME}! :wave:*\nAinda estou só simulando, não mexi em nada: {faria}{em_risco}"
+        return f"*Fala{NOME}! :wave:*\nAinda estou só simulando, não mexi em nada: {faria}{em_risco}{recados}"
     ok = [e for e in r.executado if e.resultado == "ok"]
     desl = sum(1 for e in ok if e.acao == "desligar")
     rel = sum(1 for e in ok if e.acao == "religar")
@@ -309,16 +319,19 @@ def _abertura(r: Relatorio) -> str:
                       f"nem 2–3 dias de venda")
     if rel:
         partes.append(f"religuei *{rel}* que voltaram a ter estoque")
-    # sem ação o texto é neutro: pode ter sido o teto ou o Bling atrasado (o motivo vai nos avisos)
     feito = (" e ".join(partes) + ".") if partes else "não mexi em nenhum anúncio."
+    if r.sem_acao:   # teto do dia: o porquê fica junto do que (não) foi feito
+        feito = (f"{feito} Depois não executei mais nada: {r.sem_acao}." if partes
+                 else f"não mexi em nenhum anúncio: {r.sem_acao}.")
     teste = " (só nos produtos da lista de teste)" if r.modo == "lista" else ""
     erro = f" {_plural(falhou, 'não deu', 'não deram')} certo, te conto abaixo." if falhou else ""
-    return f"*Fala{NOME}! :wave:*\nHoje{teste} eu {feito}{erro}{em_risco}"
+    return f"*Fala{NOME}! :wave:*\nHoje{teste} eu {feito}{erro}{em_risco}{recados}"
 
 
 def montar(r: Relatorio) -> sb.Mensagem:
     """Sem rodapé (usuário, 03/12: "não mande isso"): os contadores (zerados, ok, sem venda) e os avisos
-    do Airflow (kits, curva, status não lido) não vão para o Slack. Ficam no histórico e no MCP."""
+    do Airflow (kits, curva, status não lido) não vão para o Slack. Ficam no histórico e no MCP.
+    O que quem lê precisa saber vem separado (`sem_acao`, `recados`) e entra na abertura."""
     blocos: list[dict] = [sb.secao(_abertura(r))]
     blocos += _feito(r)
     feitos = {(e.marca, e.canal, s) for e in r.executado for s in e.skus}
