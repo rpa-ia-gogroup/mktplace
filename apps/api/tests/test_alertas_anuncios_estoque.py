@@ -126,3 +126,24 @@ def test_primeiro_nome_de_quem_recebe():
     assert texto.startswith("Fala, João!") and "Fala, João!" in json.dumps(blocos, ensure_ascii=False)
     texto, _ = com_nome(m.texto, m.blocos, {})
     assert texto.startswith("Fala! Robô")
+
+
+def test_chave_muda_quando_o_robo_age_e_nao_quando_repete():
+    feito = dict(marca="apice", canal="tiktok", anuncio="99", acao="desligar", resultado="ok", skus=["T1"])
+    sem = tae.Relatorio(dia="2026-12-03", modo="lista")
+    um = tae.Relatorio(dia="2026-12-03", modo="lista", executado=[feito])
+    dois = tae.Relatorio(dia="2026-12-03", modo="lista", executado=[feito, dict(feito, anuncio="98")])
+    assert tae.chave(sem) == "anuncios-estoque:2026-12-03:lista"
+    assert tae.chave(um).startswith(tae.chave(sem) + ":") and tae.chave(um) != tae.chave(dois)
+    assert tae.chave(um) == tae.chave(tae.Relatorio(dia="2026-12-03", modo="lista", executado=[feito]))
+    falhou = tae.Relatorio(dia="2026-12-03", modo="lista", executado=[dict(feito, resultado="erro: x")])
+    assert tae.chave(falhou) != tae.chave(um)   # o que falhou e depois deu certo também avisa
+
+
+def test_feito_sem_linha_no_plano_nao_inventa_numero_e_nao_repete_sku():
+    feito = dict(marca="apice", canal="tiktok", anuncio="99", acao="desligar", resultado="ok", skus=["T9"])
+    r = tae.Relatorio(dia="2026-12-03", modo="lista", executado=[feito, dict(feito, anuncio="98")],
+                      desligar=[dict(LINHA, sku="KIT1", motivo="componente A, B desligado no canal")])
+    texto = json.dumps(tae.montar(r).blocos, ensure_ascii=False)
+    assert texto.count("`T9` Ápice · TikTok") == 1 and "– un" not in texto
+    assert "sai junto com o `A, B`" in texto

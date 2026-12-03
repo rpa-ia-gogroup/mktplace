@@ -233,16 +233,3 @@ def enviar_itens_sem_repetir(
             f"(enviados={enviados}, ja_tinham={ja_tinham}): {'; '.join(falhas)}"
         )
     return ResultadoEnvio(enviados=enviados, ja_tinham=ja_tinham)
-
-
-#: Marca no texto/blocos trocada por ", <primeiro nome>" de quem recebe ("Fala{NOME}!" -> "Fala, João!").
-NOME = "{nome}"
-
-
-def com_nome(texto: str, blocos: Optional[list[dict]], pessoa: dict) -> tuple[str, Optional[list[dict]]]:
-    perfil = pessoa.get("profile") or {}
-    nome = (perfil.get("first_name") or (perfil.get("real_name") or pessoa.get("real_name") or "").split(" ")[0]).strip()
-    troca = f", {nome}" if nome else ""
-    if blocos is not None and NOME in json.dumps(blocos, ensure_ascii=False):
-        blocos = json.loads(json.dumps(blocos, ensure_ascii=False).replace(NOME, json.dumps(troca)[1:-1]))
-    return texto.replace(NOME, troca), blocos
