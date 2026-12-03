@@ -30,9 +30,12 @@ def historico(
     marca: Optional[str] = Query(None, description="apice, barbours, kokeshi, lescent, rituaria, denavita."),
     modo: Optional[Literal["simulacao", "lista", "real"]] = Query(None, description="Padrão: os dois."),
     max_linhas: int = Query(100, ge=1, le=500, description="Linhas por seção e por dia; as contagens são completas."),
+    busca: Optional[str] = Query(None, max_length=200, description="SKU exato ou parte do nome do produto; "
+                                 "vários separados por vírgula. Filtra as linhas de todas as seções."),
     db: Session = Depends(get_db),
 ) -> dict:
-    """Por dia: contagens (desligar, religar, alertar...) e as linhas filtradas por canal/marca."""
+    """Por dia: contagens (desligar, religar, alertar...) e as linhas filtradas por canal/marca/produto.
+    `demais` são os outros produtos do TikTok, fora de qualquer lista, para a consulta por produto."""
     if marca and marca not in MARCAS:
         raise HTTPException(422, "Marca invalida.")
     try:
@@ -42,7 +45,7 @@ def historico(
     if db is None:
         raise HTTPException(503, "Banco de dados indisponivel. Verifique DATABASE_URL.")
     try:
-        return hist.consultar(db, desde, ate, canal, marca, modo, max_linhas)
+        return hist.consultar(db, desde, ate, canal, marca, modo, max_linhas, busca)
     except Exception as exc:  # noqa: BLE001 — texto do banco nunca sai
         logger.exception("robo-anuncios: leitura falhou")
         raise HTTPException(503, "Historico do robo indisponivel.") from exc

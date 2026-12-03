@@ -24,6 +24,7 @@ export const roboAnunciosInput = z
     canal: z.enum(ROBO_CANAIS).optional(),
     marca: z.enum(BRANDS).optional(),
     modo: z.enum(ROBO_MODOS).optional(),
+    busca: z.string().trim().min(2).max(120).optional(),
     limite: z.number().int().min(1).max(ROBO_MAX_LIMIT).default(20),
   })
   .strict();
@@ -53,7 +54,14 @@ export const ROBO_FILTRO: Limitation = {
   topic: "robo_anuncios_filtro_contagens",
   scope: "Robo de anuncios — filtro",
   description:
-    "Com canal ou marca, as contagens de desligar/religar/alertar/variacao_baixa/nao_tocou e as linhas sao so' do recorte; zerados, sem_base e ok sao do dia inteiro (o robo nao os separa).",
+    "Com canal, marca ou busca, as contagens de desligar/religar/alertar/variacao_baixa/nao_tocou/demais e as linhas sao so' do recorte; zerados, sem_base e ok sao do dia inteiro (o robo nao os separa).",
+};
+
+export const ROBO_DEMAIS: Limitation = {
+  topic: "robo_anuncios_demais",
+  scope: "Robo de anuncios — produtos fora das listas",
+  description:
+    "'demais' sao os outros produtos do TikTok que o robo avaliou e NAO entraram em nenhuma lista: o motivo diz a situacao ('cobertura ok', 'sem estoque no Bling', 'so' N dia(s) valido(s)' = quase nao vende). Nao e' risco nem acao. So' existe para o TikTok e a partir do dia em que o robo passou a enviar; produto ausente de todas as secoes = sem leitura, nao e' estoque zero.",
 };
 
 const secoes = <T extends z.ZodType>(t: T) =>
@@ -63,6 +71,7 @@ const linhaOut = z.object({
   marca: z.string(),
   canal: z.string(),
   sku: z.string(),
+  produto: z.string().nullable(),
   curva: z.string().nullable(),
   estoque: z.number().nullable(),
   venda_diaria_x: z.number().nullable(),
@@ -108,6 +117,7 @@ function linhaDe(l: RoboLinha): z.infer<typeof linhaOut> {
     marca: l.marca,
     canal: l.canal,
     sku: safeText(l.sku, 80) ?? "",
+    produto: safeText(l.nome, 120),
     curva: safeText(l.curva, 4),
     estoque: l.estoque ?? null,
     venda_diaria_x: l.x ?? null,
@@ -124,8 +134,9 @@ export const roboAnunciosTool: OracleTool = {
     description: [
       "Use para perguntas sobre o robo que desliga/religa anuncios por cobertura de estoque: quantos/quais SKUs desligou ou desligaria e por que, religou, alertas, nao tocados (pausa manual, banido, status nao lido).",
       "Modo 'simulacao' = o que faria, nada mexido; 'lista' = teste com SKUs escolhidos (so' eles mexidos); 'real' = executa. O que foi feito de verdade vem em executado (por anuncio: acao, resultado ok/erro, skus).",
-      "Entrada: desde/ate (AAAA-MM-DD; padrao ultimos 7 dias, maximo 31), canal opcional (ml, shopee ou tiktok), marca opcional, modo opcional (simulacao, lista ou real; padrao todos), limite de linhas por secao e por dia (1-100, padrao 20).",
-      "Por dia e modo: contagens (desligar, religar, alertar, variacao_baixa, nao_tocou, zerados, sem_base, ok) completas e as linhas filtradas por canal/marca (marca, canal, sku, curva, estoque, venda_diaria_x, cobertura_dias, motivo, anuncios). Dias sem relatorio vem em dias_sem_relatorio (nao e' zero).",
+      "Entrada: desde/ate (AAAA-MM-DD; padrao ultimos 7 dias, maximo 31), canal opcional (ml, shopee ou tiktok), marca opcional, modo opcional (simulacao, lista ou real; padrao todos), busca opcional, limite de linhas por secao e por dia (1-100, padrao 20).",
+      "Para UM produto ('como esta' o 40159', 'tem estoque para ficar no ar', pedido de tirar/voltar anuncio): passe `busca` com o SKU exato ou parte do nome (varios separados por virgula). Devolve a situacao dele em cada dia: em qual secao esta', estoque (Bling), venda_diaria_x no canal e cobertura_dias. A secao `demais` traz os produtos do TikTok que NAO entraram em nenhuma lista (motivo 'cobertura ok' = estoque saudavel; 'sem estoque no Bling' = zerado; 'so' N dia(s) valido(s)' = quase nao vende), entao produto saudavel tambem aparece. Nao achou em secao nenhuma = sem leitura (nao e' estoque zero): peca para conferir o codigo.",
+      "Por dia e modo: contagens (desligar, religar, alertar, variacao_baixa, nao_tocou, demais, zerados, sem_base, ok) completas e as linhas filtradas por canal/marca/busca (marca, canal, sku, produto, curva, estoque, venda_diaria_x, cobertura_dias, motivo, anuncios). Dias sem relatorio vem em dias_sem_relatorio (nao e' zero).",
       "Regras do robo: cobertura = estoque Bling / venda diaria X (media dos 5 dias mais recentes com venda nos ultimos 14, ignorando dias abaixo de 40% da mediana e a Black 27-30/11); desliga abaixo de 2 dias (curva A/AA) ou 3 dias (B, C, sem curva); alerta abaixo de 3 (A) ou 5 (demais); saida somada: o estoque de um SKU sai pelo avulso e por cada kit que o leva (venda do kit x quantidade no kit); se a soma nao cabe na regua no canal, desliga quem mais consome, um por vez, ate o resto caber, e os outros seguem no ar (motivo 'saida somada do X'); anuncio com varias variacoes so' desliga se todas cairem (senao 'variacao_baixa', segue no ar); estoque zerado so' avisa; religa com a mesma regua usando o X congelado do dia em que desligou (quem caiu pela saida somada volta quando o estoque cobre a saida somada daquele dia); so' religa o que o proprio robo desligou.",
       "Onde age: so' o TikTok executa de verdade (sem Full); Shopee e ML so' plano, porque la' pausar o anuncio derruba o Full junto. Para 'o que fazer no TikTok hoje': use o relatorio mais recente com canal=tiktok — desligar = anuncios a pausar (campo anuncios; kit com motivo 'componente X' cai junto com X), alertar = acaba em poucos dias mas segue no ar (repor/acompanhar), nao_tocou = por que nao mexeu, executado = o que ja' foi feito.",
       "NAO use para estoque Full (use torre_estoque_full) nem para venda por SKU (torre_produtos_gap).",
@@ -144,6 +155,7 @@ export const roboAnunciosTool: OracleTool = {
         marca: input.marca,
         modo: input.modo,
         max_linhas: input.limite,
+        busca: input.busca,
       }),
     );
     const dias = p.dias.map((d) => ({
@@ -184,6 +196,7 @@ export const roboAnunciosTool: OracleTool = {
         canal: input.canal ?? null,
         marca: input.marca ?? null,
         modo: input.modo ?? null,
+        busca: input.busca ?? null,
         limite: input.limite,
       },
       metricDefinition:
@@ -198,7 +211,7 @@ export const roboAnunciosTool: OracleTool = {
         ate: p.ate,
         dias,
         dias_sem_relatorio: p.dias_sem_relatorio,
-        limitations: [ROBO_SIMULACAO, ROBO_ONDE_AGE, ROBO_SEM_RELATORIO, ROBO_FILTRO],
+        limitations: [ROBO_SIMULACAO, ROBO_ONDE_AGE, ROBO_SEM_RELATORIO, ROBO_FILTRO, ROBO_DEMAIS],
       },
     });
     const ultimo = dias[dias.length - 1];

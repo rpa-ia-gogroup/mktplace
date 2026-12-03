@@ -118,7 +118,7 @@ const OPERATIONAL_PARAMS: Partial<Record<EndpointKey, ReadonlySet<string>>> = {
   cxTiktok: new Set(["brands", "dias"]),
   fullSlowMoving: new Set([]),
   produtosGap: new Set(["brand", "canal", "comparar", "limite"]),
-  roboAnuncios: new Set(["desde", "ate", "canal", "marca", "modo", "max_linhas"]),
+  roboAnuncios: new Set(["desde", "ate", "canal", "marca", "modo", "max_linhas", "busca"]),
 };
 
 /** Endpoints cujos parametros sao CSV: lista repetida seria lida pela METADE. */

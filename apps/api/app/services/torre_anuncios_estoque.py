@@ -85,6 +85,9 @@ class Relatorio(BaseModel):
     sem_acao: Optional[str] = Field(default=None, max_length=200)
     recados: list[str] = Field(default_factory=list, max_length=6)
     executado: list[Execucao] = Field(default_factory=list, max_length=500)
+    # Os outros produtos do TikTok, que não entraram em nenhuma lista (cobertura ok, zerado, sem base):
+    # só para a consulta por produto ("por que tirar do ar, se tem X de estoque?"). Fora da mensagem.
+    demais: list[Linha] = Field(default_factory=list, max_length=5000)
     rodada: Optional[str] = Field(default=None, max_length=40)   # só em disparo manual do DAG
 
 

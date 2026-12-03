@@ -116,7 +116,7 @@ def test_contagens_filtros_e_dias_sem_relatorio(sessao):
     assert r["dias_sem_relatorio"] == ["2026-11-30"]
     d1, d2 = r["dias"]
     assert d1["contagens"] == {"desligar": 2, "religar": 1, "alertar": 0, "variacao_baixa": 0, "nao_tocou": 1,
-                               "zerados": 3, "sem_base": 4, "ok": 5}
+                               "demais": 0, "zerados": 3, "sem_base": 4, "ok": 5}
     assert d2["contagens"]["alertar"] == 1 and d1["avisos"] == ["aviso do dia"]
     assert [l["sku"] for l in d1["linhas"]["nao_tocou"]] == ["N1"]
 
@@ -126,6 +126,29 @@ def test_contagens_filtros_e_dias_sem_relatorio(sessao):
     assert any("não separam" in a for a in shopee["avisos"])
     apice = _get(desde="2026-12-01", ate="2026-12-02", canal="tiktok", marca="apice").json()
     assert apice["dias"][0]["contagens"]["desligar"] == 1 and apice["dias"][0]["contagens"]["religar"] == 1
+
+
+def test_busca_acha_o_produto_em_qualquer_secao_inclusive_nos_demais(sessao):
+    saudavel = dict(L, sku="40159", nome="Kit Hidratação Completa Rosto e Olho", marca="kokeshi", curva="A",
+                    estoque=1139, x=68.0, cobertura=16.75, motivo="cobertura ok")
+    hist.gravar(sessao, _rel(date(2026, 12, 3), desligar=[dict(L, nome="Creme de Pentear Nutri Waves 500g")],
+                             alertar=[dict(L, sku="KIT40159", nome="Kit com outro nome")],
+                             demais=[saudavel, dict(saudavel, sku="X9", nome="Sérum Facial")]))
+    dia = lambda **kw: _get(desde="2026-12-03", ate="2026-12-03", **kw).json()  # noqa: E731
+    (d,) = dia(busca="40159")["dias"]                       # SKU é igualdade: KIT40159 não entra
+    assert d["contagens"]["demais"] == 1 and d["contagens"]["alertar"] == 0 and d["contagens"]["desligar"] == 0
+    assert d["linhas"]["demais"][0] | {"anuncios": []} == saudavel | {"anuncios": []}
+    (d,) = dia(busca="hidratacao completa")["dias"]         # nome: pedaço, sem acento nem caixa
+    assert [x["sku"] for x in d["linhas"]["demais"]] == ["40159"]
+    (d,) = dia(busca="x9, 20563 ; nutri waves")["dias"]     # vários termos, em qualquer seção
+    assert [x["sku"] for x in d["linhas"]["demais"]] == ["X9"] and [x["sku"] for x in d["linhas"]["desligar"]] == ["20563"]
+    (d,) = dia(busca="ki")["dias"]                          # termo curto não casa com nome
+    assert sum(d["contagens"][s] for s in hist.SECOES) == 0
+    vazio = dia(busca="NAOEXISTE")
+    assert any("não é o mesmo que" in a for a in vazio["avisos"])
+    (d,) = dia()["dias"]                                    # sem busca: tudo, e `demais` conta as linhas
+    assert d["contagens"]["demais"] == 2 and d["contagens"]["desligar"] == 1
+    assert _get(busca="x" * 201).status_code == 422
 
 
 def test_modo_e_corte_de_linhas(sessao):
