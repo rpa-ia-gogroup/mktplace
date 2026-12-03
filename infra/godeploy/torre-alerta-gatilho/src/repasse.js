@@ -14,6 +14,7 @@ export const URL_DA_API = `${API}/expedicao-vencidos`;
  *   /cron/report-diario     todo dia 11:00 UTC (8h de Brasilia)
  *   /cron/vence-hoje        todo dia 12:00 UTC (9h de Brasilia)
  *   /cron/corte-coleta      todo dia 18:30 UTC (15h30 de Brasilia)
+ *   /cron/vigia-robo-anuncios  todo dia 12:30 UTC (9h30 de Brasilia): cobra o relatorio do robo
  */
 export const ROTAS = {
   "/cron/alerta-vencidos": URL_DA_API,
@@ -21,6 +22,7 @@ export const ROTAS = {
   "/cron/report-diario": `${API}/report-diario`,
   "/cron/vence-hoje": `${API}/expedicao-dia?momento=manha`,
   "/cron/corte-coleta": `${API}/expedicao-dia?momento=corte`,
+  "/cron/vigia-robo-anuncios": `${API}/anuncios-estoque/vigia`,
 };
 
 /**

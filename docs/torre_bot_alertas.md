@@ -21,6 +21,8 @@ e o envio pula quem já recebeu aquela chave (ver `app/services/slack_dm.py`).
 | A6 | Corte da coleta: o que vence hoje e ainda não saiu | todo dia às 15h30 | `POST /api/v1/alertas/expedicao-dia?momento=corte` | `30 18 * * *` |
 | R1 | Report diário: GMV de ontem, avanços e problemas | todo dia às 8h (Brasília) | `POST /api/v1/alertas/report-diario` | `0 11 * * *` |
 | R2 | Robô de anúncios por estoque: o que desligou/desligaria, alertas e zerados | todo dia, ao fim do DAG `marketplace_estoque_anuncios` (Airflow) | `POST /api/v1/alertas/anuncios-estoque` | — (chamada pelo Airflow) |
+| R2 | Robô de anúncios parou com erro (etapa, tentativa, se já podia ter mexido em anúncio) | na hora, no canal `#proj-ttk-liga-desliga` | `POST /api/v1/alertas/anuncios-estoque/erro` | — (chamada pelo Airflow) |
+| R2 | Vigia do robô: hoje não chegou relatório nenhum | todo dia às 9h30, no canal `#proj-ttk-liga-desliga` | `POST /api/v1/alertas/anuncios-estoque/vigia` | `30 12 * * *` |
 
 Horário de Brasília = UTC−3 (sem horário de verão).
 
@@ -173,6 +175,21 @@ logada e a DM sai igual). `GET /api/v1/robo-anuncios` (`desde`, `ate`, `canal`, 
 devolve contagens e linhas por dia, e o MCP da Torre expõe isso na tool `torre_robo_anuncios`
 (desligou/religou/alertou/não tocou, por dia, canal e marca). A fase 2 do robô manda também
 `religar` e `nao_tocou` (opcionais no schema); com elas a DM ganha a seção "Religou" e o contador de não tocados.
+
+**Canal do projeto (03/12/2026):** o TikTok é o primeiro canal em que o robô age sozinho, então na
+fase inicial tudo dele vai também para o `#proj-ttk-liga-desliga` (id em `ANUNCIOS_ESTOQUE_CANAL_TIKTOK`,
+padrão no `config.py`; o bot Torre precisa ser membro do canal):
+
+- **Relatório do dia:** o mesmo POST posta no canal o recorte TikTok (desligou, religou, não conseguiu,
+  em risco, avisos), uma vez por chave (dia + modo + o que foi feito). DM e canal são independentes: se
+  um falhar o outro sai e a rota responde 502, para o DAG tentar de novo.
+- **Erro:** se a task do Airflow parar em qualquer etapa (inclusive timeout), ela chama
+  `POST /api/v1/alertas/anuncios-estoque/erro` com a etapa, a tentativa e se já podia ter mexido em
+  anúncio. Uma mensagem por tentativa.
+- **Vigia:** o aviso de erro não pega o robô que nem roda (DAG pausado, worker morto, Airflow fora). O
+  cron `/cron/vigia-robo-anuncios` do gatilho chama `POST /api/v1/alertas/anuncios-estoque/vigia` às
+  9h30: se não há relatório de hoje no histórico, avisa o canal, uma vez por dia. Sem conseguir ler o
+  histórico responde 503 e não alarma.
 
 ## Formato das mensagens
 

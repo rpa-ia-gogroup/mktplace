@@ -97,6 +97,14 @@ def montar_erro(e: Erro) -> sb.Mensagem:
                        blocos=[sb.secao(md)])
 
 
+def montar_sem_relatorio(dia: date) -> sb.Mensagem:
+    """Vigia: o robô não mandou nada hoje (DAG pausado, worker morto, Airflow fora)."""
+    md = (f":rotating_light: *O robô de anúncios não deu sinal hoje* ({dia:%d/%m}).\n"
+          "Até agora não chegou o relatório do dia: nada foi conferido, desligado nem religado. "
+          "Alguém precisa olhar o Airflow (DAG `marketplace_estoque_anuncios`).")
+    return sb.Mensagem(texto=f"Robô de anúncios {dia:%d/%m}: sem relatório hoje", blocos=[sb.secao(md)])
+
+
 def recorte(r: Relatorio, canal: str) -> Relatorio:
     """Só um canal de venda: linhas, ações e avisos (os que citam outro canal ficam de fora)."""
     outros = tuple(f" {c}/" for c in CANAIS if c != canal)   # avisos de status: "... anúncios ml/barbours ..."
