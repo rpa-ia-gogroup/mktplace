@@ -214,6 +214,10 @@ Pinheiro e Pedro Lucas Amorim), executa no TikTok e responde na thread.
   pausar, religar, ligar, ativar, destravar...) e só códigos de SKU (até 10), marca e palavras de
   ligação. Qualquer outra palavra = "não entendi" e o bot ensina o formato, sem executar. Código só
   de letras vai em maiúsculas. Código que existe em mais de uma marca pede a marca.
+- **Ordem, não conversa:** o verbo vale no infinitivo ou no imperativo (`retirar`, `retira`, `retire`);
+  "desligou" e "tirou" não executam. Pergunta também não (`@Torre retira o 40159?`), a não ser o
+  pedido educado (`@Torre pode retirar o 40159?`). Mensagem de bot ou de aplicativo não é lida.
+  Vale a ordem escrita no canal, numa thread (mesmo com "enviar também ao canal") ou com anexo.
 - **Como funciona:** não há evento do Slack nem segredo novo. O DAG `marketplace_estoque_anuncios_ordens`
   (Airflow, a cada 5 min) chama `POST /api/v1/alertas/anuncios-estoque/ordens`: a Torre lê as últimas
   6 h do canal, responde "Recebi" (ou a recusa) na thread e devolve as ordens pendentes. O DAG age e

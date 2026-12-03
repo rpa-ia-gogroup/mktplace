@@ -35,11 +35,16 @@ JANELA_HORAS = 6
 THREADS_HORAS = 72
 MAX_SKUS = 10
 
+#: só infinitivo e imperativo: "desligou", "tirou" e "sobre" são conversa, não ordem
 _VERBOS = {
-    "desligar": re.compile(r"(retir|tir|deslig|paus|desativ|derrub|remov)[a-z]*"),
-    "religar": re.compile(r"(volt|relig|lig|reativ|ativ|sub|sob)[a-z]*"),
-    "liberar": re.compile(r"(liber|destrav|solt)[a-z]*"),
+    "desligar": re.compile(r"(retir|tir|paus|desativ|derrub)(ar|a|e)|deslig(ar|a|ue)|remov(er|e|a)"),
+    "religar": re.compile(r"(volt|reativ|ativ)(ar|a|e)|(relig|lig)(ar|a|ue)|sub(ir|a)|sobe"),
+    "liberar": re.compile(r"(liber|destrav|solt)(ar|a|e)"),
 }
+#: "pode retirar o 40159?" é pedido; "retira o 40159?" é pergunta, e pergunta não executa
+_PEDIDO = {"pode", "poderia", "consegue"}
+#: subtipos de mensagem escrita por gente (resposta enviada também ao canal, mensagem com anexo)
+_DE_GENTE = (None, "thread_broadcast", "file_share")
 #: como o bot fala de cada ação
 FALA = {"desligar": "tirar do ar", "religar": "voltar ao ar", "liberar": "devolver ao robô"}
 _CORTESIA = {"oi", "ola", "bom", "boa", "dia", "tarde", "noite", "pode", "poderia", "consegue", "por", "favor",
@@ -70,7 +75,9 @@ def interpretar(texto: str) -> Pedido:
     limpo = re.sub(r"<[^>]*>", " ", texto or "").replace("*", " ").replace("`", " ")
     palavras = [p.strip("?!.,;:()\"'") for p in re.split(r"[\s,]+", limpo)]
     palavras = [p for p in palavras if p]
-    while palavras and _sem_acento(palavras[0]).lower() in _CORTESIA:
+    pediu = False
+    while palavras and (c := _sem_acento(palavras[0]).lower()) in _CORTESIA:
+        pediu |= c in _PEDIDO
         palavras.pop(0)
     if not palavras:
         return Pedido(duvida="não veio nenhum pedido depois da menção")
@@ -78,6 +85,8 @@ def interpretar(texto: str) -> Pedido:
     acoes = [a for a, r in _VERBOS.items() if r.fullmatch(verbo)]
     if len(acoes) != 1:
         return Pedido(duvida=f"não conheço a ordem “{palavras[0]}”")
+    if "?" in limpo and not pediu:
+        return Pedido(duvida="isso parece pergunta, e pergunta eu não executo (ordem vai sem interrogação)")
     skus: list[str] = []
     marca: Optional[str] = None
     for p in palavras[1:]:
@@ -156,12 +165,15 @@ def ler_ordens(token: str, canal: str, autorizados: set[str], agora: float,
         "channel": canal, "oldest": f"{agora - THREADS_HORAS * 3600:.6f}", "limit": "200"})
     pendentes: list[dict] = []
     for mae in sorted(historico.get("messages") or [], key=lambda m: float(m.get("ts") or 0)):
+        if mae.get("thread_ts") not in (None, mae["ts"]):   # resposta enviada também ao canal: é lida na thread dela
+            continue
         respostas = (_thread(chamar, token, canal, mae["ts"])
                      if mae.get("reply_count") and float(mae.get("latest_reply") or 0) >= corte else [])
         estados = _estados(respostas, mae["ts"])
         for m in [mae, *respostas]:
             texto = m.get("text") or ""
-            if float(m.get("ts") or 0) < corte or m.get("subtype") or m.get("bot_id") or f"<@{bot}>" not in texto:
+            if (float(m.get("ts") or 0) < corte or m.get("subtype") not in _DE_GENTE or m.get("bot_id")
+                    or f"<@{bot}>" not in texto):
                 continue
             if not re.sub(r"<[^>]*>", "", texto).strip():   # só a menção (ex.: quem chamou o bot para o canal)
                 continue
@@ -222,7 +234,7 @@ def texto_resultado(r: Resultado) -> str:
     feitos = sum(1 for i in r.itens if i.resultado == "feito")
     if r.simulacao:
         cabeca = f":test_tube: <@{r.usuario}>, estou em *simulação* e não mexi em nada. Se estivesse valendo:"
-    elif feitos == len(r.itens):
+    elif feitos and feitos == len(r.itens):
         cabeca = f":white_check_mark: Feito, <@{r.usuario}>."
     elif feitos:
         cabeca = f":warning: <@{r.usuario}>, fiz só uma parte:"

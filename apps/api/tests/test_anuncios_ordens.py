@@ -25,6 +25,8 @@ URL = "/api/v1/alertas/anuncios-estoque/ordens"
     (f"<@{BOT}> liberar MOVNUTRIREV rituária", ("liberar", ("MOVNUTRIREV",), "rituaria")),
     (f"<@{BOT}> tirar do ar o 40159, 40159 e 61309MV no tiktok por favor", ("desligar", ("40159", "61309MV"), None)),
     (f"<@{BOT}> desligue *10001* lescent", ("desligar", ("10001",), "lescent")),
+    (f"<@{BOT}> consegue pausar o KIT150?", ("desligar", ("KIT150",), None)),      # pedido educado vale
+    (f"<@{BOT}> sobe o 40159", ("religar", ("40159",), None)),
 ])
 def test_entende_verbo_codigos_e_marca(texto, esperado):
     p = o.interpretar(texto)
@@ -36,6 +38,9 @@ def test_entende_verbo_codigos_e_marca(texto, esperado):
     (f"<@{BOT}> volta a desligar o 40159", "“desligar”"),
     (f"<@{BOT}> como está o 40159?", "não conheço a ordem “como”"),
     (f"<@{BOT}> desliga", "faltou o código"),
+    (f"<@{BOT}> desligou o 40159 hoje", "não conheço a ordem “desligou”"),   # passado é conversa
+    (f"<@{BOT}> sobre o 40159", "não conheço a ordem “sobre”"),
+    (f"<@{BOT}> retira o 40159 hoje?", "parece pergunta"),
     (f"<@{BOT}> religar movnutrirev", "maiúsculas"),             # palavra comum não passa por SKU
     (f"<@{BOT}> retirar 10001 lescent barbours", "mais de uma marca"),
     (f"<@{BOT}> retirar " + " ".join(f"S{i}0" for i in range(11)), "até 10"),
@@ -139,6 +144,24 @@ def test_ordem_dada_dentro_da_thread_do_relatorio_vale_e_a_resposta_fica_na_thre
     assert slack.postados[-1]["thread_ts"] == relatorio["ts"]
     assert [x["ts"] for x in o.ler_ordens("t", "C1", {DONO, NATH}, AGORA, chamar=slack)] == [nova2["ts"]]
     assert o.responder_resultado("t", "C1", r, chamar=slack) is False and len(slack.postados) == 3
+
+
+def test_resposta_enviada_tambem_ao_canal_e_mensagem_com_anexo_valem_uma_vez():
+    relatorio = _msg("1796329000.000050", "", "Fala, time!", bot_id="B1")
+    difundida = _msg("1796329000.000100", DONO, f"<@{BOT}> retirar 40159", subtype="thread_broadcast",
+                     thread_ts=relatorio["ts"])                                       # aparece no canal e na thread
+    anexo = _msg("1796329000.000200", NATH, f"<@{BOT}> voltar KIT150", subtype="file_share")
+    entrou = _msg("1796329000.000300", DONO, f"<@{BOT}> entrou no canal", subtype="channel_join")
+    slack = _Slack([relatorio, difundida, anexo, entrou], {relatorio["ts"]: [difundida]})
+    ordens = o.ler_ordens("t", "C1", {DONO, NATH}, AGORA, chamar=slack)
+    assert [(x["ts"], x["thread"]) for x in ordens] == [(difundida["ts"], relatorio["ts"]),
+                                                        (anexo["ts"], anexo["ts"])]
+    assert [p["thread_ts"] for p in slack.postados] == [relatorio["ts"], anexo["ts"]]   # um "Recebi" para cada
+
+
+def test_resultado_sem_item_nao_diz_feito():
+    r = o.Resultado(ts="1796329000.000100", usuario=DONO, acao="desligar")
+    assert o.texto_resultado(r).startswith(":raised_hand:")
 
 
 def test_simulacao_e_erro_geral_nao_vao_para_o_canal():
