@@ -150,7 +150,7 @@ def test_resposta_enviada_tambem_ao_canal_e_mensagem_com_anexo_valem_uma_vez():
     relatorio = _msg("1796329000.000050", "", "Fala, time!", bot_id="B1")
     difundida = _msg("1796329000.000100", DONO, f"<@{BOT}> retirar 40159", subtype="thread_broadcast",
                      thread_ts=relatorio["ts"])                                       # aparece no canal e na thread
-    anexo = _msg("1796329000.000200", NATH, f"<@{BOT}> voltar KIT150", subtype="file_share")
+    anexo = _msg("1796329000.000200", NATH, f"<@{BOT}|Torre> voltar KIT150", subtype="file_share")   # menção com rótulo
     entrou = _msg("1796329000.000300", DONO, f"<@{BOT}> entrou no canal", subtype="channel_join")
     slack = _Slack([relatorio, difundida, anexo, entrou], {relatorio["ts"]: [difundida]})
     ordens = o.ler_ordens("t", "C1", {DONO, NATH}, AGORA, chamar=slack)

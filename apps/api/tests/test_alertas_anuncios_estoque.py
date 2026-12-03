@@ -246,6 +246,18 @@ def test_tabela_explica_kit_arrastado_saida_somada_e_o_que_nao_tocou():
     assert linhas.index(por_sku["`KIT069`"]) > linhas.index(por_sku["`20688`"])   # kit arrastado no fim do canal
 
 
+def test_tabela_ordena_pelo_numero_que_mostra_e_avisa_quando_o_slack_recolhe():
+    somada = "saída somada do 20688 (avulso e kits) só cobre 1,2 dia(s): sai quem mais vende"
+    r = tae.Relatorio(dia="2026-12-03", modo="simulacao", desligar=[
+        dict(LINHA, sku="B", cobertura=1.9), dict(LINHA, sku="A", cobertura=2.4, motivo=somada)])
+    assert [x.split("|")[2].strip() for x in _tabela(r)[2:]] == ["`A`", "`B`"]   # 1,2 dia (da soma) antes de 1,9
+    assert [b["type"] for b in tae.tabela(r)] == ["markdown"]                     # tabela curta: sem dica
+    longa = tae.Relatorio(dia="2026-12-03", modo="simulacao", desligar=[dict(LINHA, sku=f"S{i}") for i in range(9)])
+    _, dica = tae.tabela(longa)
+    assert dica["type"] == "context" and "9 linhas" in dica["elements"][0]["text"]
+    assert dica not in tae.montar(longa).reserva                                  # nos tópicos não há tabela para abrir
+
+
 def test_tabela_no_teste_mostra_feito_e_erro_no_topo_sem_repetir_no_plano():
     r = tae.Relatorio(dia="2026-12-03", modo="lista", desligar=[dict(LINHA, sku="T1", nome="Sérum"), dict(LINHA, sku="T3")],
                       executado=[dict(marca="apice", canal="tiktok", anuncio="98", acao="religar",

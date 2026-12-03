@@ -173,7 +173,7 @@ def ler_ordens(token: str, canal: str, autorizados: set[str], agora: float,
         for m in [mae, *respostas]:
             texto = m.get("text") or ""
             if (float(m.get("ts") or 0) < corte or m.get("subtype") not in _DE_GENTE or m.get("bot_id")
-                    or f"<@{bot}>" not in texto):
+                    or not re.search(rf"<@{re.escape(bot)}[|>]", texto)):   # <@U1> ou <@U1|Torre>
                 continue
             if not re.sub(r"<[^>]*>", "", texto).strip():   # só a menção (ex.: quem chamou o bot para o canal)
                 continue
