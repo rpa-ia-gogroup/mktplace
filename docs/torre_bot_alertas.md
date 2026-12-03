@@ -183,6 +183,13 @@ padrão no `config.py`; o bot Torre precisa ser membro do canal):
 - **Relatório do dia:** o mesmo POST posta no canal o recorte TikTok (desligou, religou, não conseguiu,
   em risco, avisos), uma vez por chave (dia + modo + o que foi feito). DM e canal são independentes: se
   um falhar o outro sai e a rota responde 502, para o DAG tentar de novo.
+- **Formato (03/12):** abertura + uma tabela Markdown (bloco `markdown` do Slack) com situação, SKU,
+  nome do produto (vem do Bling pelo Airflow, sem código de barras nem prateleira), marca, estoque,
+  venda/dia e quando acaba; a coluna Obs. explica kit arrastado, saída somada e o que o robô não tocou.
+  Uma tabela só por mensagem. O layout antigo em tópicos vai junto como reserva: se o Slack recusar o
+  bloco novo, é ele que sai (`slack_dm._postar`).
+- **Disparo manual:** rodada disparada à mão no Airflow manda `rodada` no relatório, que entra na chave
+  anti-repetição. Quem pediu a rodada recebe a mensagem de novo; a das 8h e o retry dela não duplicam.
 - **Erro:** se a task do Airflow parar em qualquer etapa (inclusive timeout), ela chama
   `POST /api/v1/alertas/anuncios-estoque/erro` com a etapa, a tentativa e se já podia ter mexido em
   anúncio. Uma mensagem por tentativa.

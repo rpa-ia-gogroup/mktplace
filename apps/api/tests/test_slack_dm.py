@@ -164,3 +164,26 @@ def test_canal_posta_uma_vez_por_chave_e_nada_se_o_historico_falhar():
 
     with pytest.raises(SlackFalhou):
         postar_no_canal_sem_repetir("t", "C1", "x", "outra", chamar=sem_escopo)
+
+
+def test_blocos_recusados_saem_no_layout_de_reserva():
+    postados: list[dict] = []
+
+    def slack(_token: str, metodo: str, campos: dict) -> dict:
+        if metodo == "users.lookupByEmail":
+            return {"ok": True, "user": {"id": "U1", "profile": {"first_name": "João"}}}
+        if metodo == "conversations.open":
+            return {"ok": True, "channel": {"id": "D1"}}
+        if metodo == "conversations.history":
+            return {"ok": True, "messages": []}
+        if "markdown" in campos.get("blocks", ""):
+            raise SlackFalhou("chat.postMessage: invalid_blocks")
+        postados.append(campos)
+        return {"ok": True}
+
+    novo, reserva = [{"type": "markdown", "text": "| a |"}], [{"type": "section", "text": {"type": "mrkdwn", "text": "Fala{nome}!"}}]
+    assert postar_no_canal_sem_repetir("t", "C1", "x", CHAVE, blocos=novo, reserva=reserva, chamar=slack) is True
+    assert enviar_dm_sem_repetir("t", ["a@x.com"], "x", CHAVE, blocos=novo, reserva=reserva, chamar=slack).enviados == 1
+    assert ["Fala, time!" in p["blocks"] for p in postados] == [True, False] and "Fala, João!" in postados[1]["blocks"]
+    with pytest.raises(SlackFalhou):   # sem reserva, a recusa sobe como antes
+        postar_no_canal_sem_repetir("t", "C1", "x", "outra", blocos=novo, chamar=slack)

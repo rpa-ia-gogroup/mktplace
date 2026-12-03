@@ -6,6 +6,11 @@ Aqui só se valida a entrada e se monta a DM do bot "Torre": nenhuma regra mora 
 
 Uma DM por dia e modo (chave `anuncios-estoque:<dia>:<modo>`): o DAG pode repetir sem duplicar.
 Se o robô agiu, a chave leva o que ele fez: uma 2ª rodada no dia com ação nova avisa de novo.
+Disparo manual do DAG manda `rodada`, que entra na chave: quem pediu uma rodada nova recebe o aviso.
+
+Formato (usuário, 03/12: "mostrar o nome do produto, em markdown, tabelas"): abertura + UMA tabela
+Markdown (bloco `markdown` do Slack) com situação, SKU, nome, estoque, venda/dia e quando acaba. O
+layout antigo em tópicos vai junto como `reserva`: se o Slack recusar o bloco novo, é ele que sai.
 O relatório também é gravado (`robo_anuncios_historico.py`) para o MCP responder por dia/canal/marca.
 
 Canal do projeto (usuário, 03/12): o TikTok é o primeiro a agir sozinho, então tudo dele vai também
@@ -15,6 +20,7 @@ avisos) e qualquer erro que pare o robô (`Erro`, rota `/alertas/anuncios-estoqu
 from __future__ import annotations
 
 import hashlib
+import re
 from datetime import date
 from typing import Literal, Optional
 
@@ -28,12 +34,17 @@ MARCAS = {"apice": "Ápice", "barbours": "Barbour's", "kokeshi": "Kokeshi", "les
           "rituaria": "Rituária", "denavita": "Denavita"}
 #: linhas por seção: o resto vira "+N" (Slack corta seção em 3000 caracteres)
 MAX_LINHAS = 15
+#: linhas da tabela: o resto vira "+N" (os blocos `markdown` somam até 12 mil caracteres por mensagem)
+MAX_TABELA = 40
+#: motivo da regra de saída somada (Airflow, regras.py): estoque dividido entre o avulso e os kits
+_SOMADA = re.compile(r"saída somada do (\S+) .*?só cobre (\d+(?:[.,]\d+)?) dia")
 
 
 class Linha(BaseModel):
     marca: str = Field(max_length=40)
     canal: str = Field(max_length=20)
     sku: str = Field(max_length=80)
+    nome: Optional[str] = Field(default=None, max_length=120)   # nome do produto no Bling, já limpo
     curva: Optional[str] = Field(default=None, max_length=4)
     estoque: Optional[float] = None
     x: Optional[float] = None
@@ -67,6 +78,7 @@ class Relatorio(BaseModel):
     ok: int = 0
     avisos: list[str] = Field(default_factory=list, max_length=20)
     executado: list[Execucao] = Field(default_factory=list, max_length=500)
+    rodada: Optional[str] = Field(default=None, max_length=40)   # só em disparo manual do DAG
 
 
 class Erro(BaseModel):
@@ -117,7 +129,7 @@ def recorte(r: Relatorio, canal: str) -> Relatorio:
 def chave(r: Relatorio) -> str:
     """Sem ação: uma DM por dia e modo. Com ação: a chave muda quando muda o que foi feito, para
     uma rodada nova no mesmo dia (disparo manual depois da das 8h) não ficar sem aviso."""
-    base = f"anuncios-estoque:{r.dia.isoformat()}:{r.modo}"
+    base = f"anuncios-estoque:{r.dia.isoformat()}:{r.modo}" + (f":{r.rodada}" if r.rodada else "")
     if not r.executado:
         return base
     feito = sorted(f"{e.marca}|{e.canal}|{e.anuncio}|{e.acao}|{e.resultado == 'ok'}" for e in r.executado)
@@ -137,6 +149,8 @@ def _dias(v: Optional[float]) -> str:
 def _linha(l: Linha) -> str:
     """Uma linha por SKU, em português de gente: quanto tem, quanto vende, quando acaba."""
     marca = MARCAS.get(l.marca, l.marca)
+    if l.nome:
+        marca = f"{l.nome} · {marca}"
     if l.motivo.startswith("componente"):   # kit que cai junto com um componente
         comp = l.motivo[len("componente"):].split(" desligado")[0].strip() or "?"   # pode ser "A, B"
         return f"• `{l.sku}` {marca} — kit, sai junto com o `{comp}`"
@@ -155,6 +169,84 @@ def _bloco(titulo: str, linhas: list[Linha], max_linhas: int = MAX_LINHAS) -> li
     if len(ordenadas) > max_linhas:
         corpo += f"\n_e mais {len(ordenadas) - max_linhas}_"
     return [sb.secao(f"*{titulo}*\n{corpo}")]
+
+
+def _celula(s: str, n: int = 48) -> str:
+    """Texto livre numa célula: sem `|` (quebra a tabela) e sem virar negrito/itálico por acidente."""
+    s = " ".join(str(s).replace("|", "/").split())
+    return re.sub(r"([*_`\\])", r"\\\1", s if len(s) <= n else s[: n - 1] + "…")
+
+
+def _cod(s: str) -> str:
+    """Código em letra de máquina: ali dentro o Slack não lê escape, então só tira o que quebra."""
+    return "`" + str(s).replace("|", "/").replace("`", "'") + "`"
+
+
+def _celulas(situacao: str, l: Linha, obs: str, com_canal: bool) -> list[str]:
+    acaba = _dias(l.cobertura) if l.cobertura is not None else "–"
+    somada = _SOMADA.search(l.motivo)
+    if obs:
+        obs = _celula(obs, 90)
+    elif l.motivo.startswith("componente"):   # kit que cai junto com um componente
+        comp = l.motivo[len("componente"):].split(" desligado")[0].strip() or "?"
+        obs = f"kit: sai junto com o {_cod(comp)}"
+    elif somada:   # o número que decide é o da soma (avulso + kits), não o do SKU sozinho
+        acaba = _dias(float(somada.group(2).replace(",", ".")))
+        obs = "contando os kits que levam " + ("ele" if somada.group(1) == l.sku
+                                               else f"o {_cod(somada.group(1))}")
+    elif l.motivo and not l.motivo.startswith("cobertura"):   # não tocados: o motivo é a notícia
+        obs = _celula(l.motivo, 90)
+    return ([situacao] + ([CANAIS.get(l.canal, l.canal)] if com_canal else [])
+            + [_cod(l.sku), _celula(l.nome or "–"), MARCAS.get(l.marca, l.marca),
+               _n(l.estoque), _n(l.x), acaba, obs])
+
+
+def tabela(r: Relatorio) -> list[dict]:
+    """As mesmas linhas do layout em tópicos, numa tabela só (o Slack não diz quantas cabem por
+    mensagem): feito de verdade no topo, depois o plano por canal, por fim o que o robô não tocou."""
+    plano = {(l.marca, l.canal, l.sku): l for l in r.desligar + r.religar}
+    linhas: list[tuple[str, Linha, str]] = []   # (situação, linha, observação)
+    vistos: set[tuple[str, str, str]] = set()
+    for e in sorted(r.executado, key=lambda e: (e.resultado != "ok", e.acao)):
+        for s in e.skus[:3] or [e.anuncio]:
+            k = (e.marca, e.canal, s)
+            if k in vistos:   # SKU em 2 anúncios: uma linha só
+                continue
+            vistos.add(k)
+            l = plano.get(k) or Linha(marca=e.marca, canal=e.canal, sku=s)
+            if e.resultado == "ok":
+                linhas.append(("🔴 Desliguei" if e.acao == "desligar" else "🟢 Religuei", l, ""))
+            else:
+                linhas.append((f"❌ Não consegui {e.acao}", l,
+                               e.resultado.removeprefix("erro:").strip()[:120] or "erro"))
+    feitos = {(e.marca, e.canal, s) for e in r.executado for s in e.skus}
+    canais = list(CANAIS) + sorted(
+        {l.canal for l in r.desligar + r.religar + r.alertar + r.variacao_baixa} - set(CANAIS))
+    for canal in canais:
+        desligaria = "🟠 No limite (fora do teste)" if r.modo == "lista" and canal == "tiktok" else "🔴 Desligaria"
+        for situacao, lista, repete in ((desligaria, r.desligar, False), ("🟢 Religaria", r.religar, False),
+                                        ("⚠️ Em risco", r.alertar, True),
+                                        ("🟡 Variação acabando", r.variacao_baixa, True)):
+            # no teste/real, o que já entrou em "Desliguei" não se repete no plano
+            do_canal = [l for l in lista
+                        if l.canal == canal and (repete or (l.marca, l.canal, l.sku) not in feitos)]
+            # quem acaba primeiro no topo, kits arrastados no fim
+            do_canal.sort(key=lambda l: (l.motivo.startswith("componente"), l.cobertura or 0))
+            linhas += [(situacao, l, "") for l in do_canal]
+    linhas += [("✋ Não mexi", l, "") for l in r.nao_tocou]
+    if not linhas:
+        return []
+    com_canal = len({l.canal for _, l, _ in linhas}) > 1
+    corpo = [_celulas(situacao, l, obs, com_canal) for situacao, l, obs in linhas[:MAX_TABELA]]
+    cab = (["Situação"] + (["Canal"] if com_canal else [])
+           + ["SKU", "Produto", "Marca", "Estoque", "Vende/dia", "Acaba em", "Obs."])
+    alinha = [":--"] * (len(cab) - 4) + ["--:", "--:", "--:", ":--"]
+    if not any(c[-1] for c in corpo):   # sem observação nenhuma, a coluna some
+        cab, alinha, corpo = cab[:-1], alinha[:-1], [c[:-1] for c in corpo]
+    md = "\n".join("| " + " | ".join(c) + " |" for c in [cab, alinha] + corpo)
+    if len(linhas) > MAX_TABELA:
+        md += f"\n\n_e mais {len(linhas) - MAX_TABELA}_"
+    return [{"type": "markdown", "text": md}]
 
 
 def _plural(n: int, um: str, varios: str) -> str:
@@ -247,11 +339,14 @@ def montar(r: Relatorio, contadores: bool = True) -> sb.Mensagem:
     rodape = [f":package: {_n(r.zerados)} zerados (só aviso) · :white_check_mark: {_n(r.ok)} ok · "
               f"{_n(r.sem_base)} sem venda suficiente pra calcular"] if contadores else []
     notas = rodape + [f":information_source: {a}" for a in r.avisos[:9]]
-    if notas:
-        blocos.append(sb.divisor())
-        blocos.append(sb.nota(*notas))
+    pe = [sb.divisor(), sb.nota(*notas)] if notas else []
+    blocos += pe
+    em_tabela = tabela(r)
     ok = sum(1 for e in r.executado if e.resultado == "ok")
     resumo = (f"Fala{NOME}! Robô de anúncios {r.dia:%d/%m}: "
               + (f"{len(r.desligar)} desligaria, {len(r.alertar)} em risco" if r.modo == "simulacao"
                  else f"{ok} ação(ões) feitas, {len(r.alertar)} em risco"))
-    return sb.Mensagem(texto=resumo, blocos=sb.limitar(blocos))
+    # shortcut: os dois layouts convivem até a tabela rodar uns dias no Slack; depois, apagar `_bloco`/`_feito`
+    reserva = sb.limitar(blocos)
+    return sb.Mensagem(texto=resumo, blocos=[blocos[0]] + em_tabela + pe if em_tabela else reserva,
+                       reserva=reserva)

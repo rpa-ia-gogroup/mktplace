@@ -57,9 +57,12 @@ def test_envia_so_aos_destinatarios_do_robo_com_chave_do_dia(ambiente):
     args, kwargs = enviar.chamadas[0]
     assert args[1] == ["dono@x.com"]
     assert args[3] == "anuncios-estoque:2026-12-02:simulacao"
-    texto = json.dumps(kwargs["blocos"], ensure_ascii=False)
+    texto = json.dumps(kwargs["reserva"], ensure_ascii=False)
     assert "Fala{nome}!" in texto and "só simulando, não mexi em nada" in texto
     assert ":red_circle: Desligaria*" in texto and "`20563` Ápice —" in texto
+    # o que vai primeiro é a tabela; os tópicos acima são a reserva, se o Slack recusar o bloco novo
+    assert [b["type"] for b in kwargs["blocos"]] == ["section", "markdown", "divider", "context"]
+    assert "| 🔴 Desligaria | `20563` |" in kwargs["blocos"][1]["text"]
     assert "sai junto com o `20563`" in texto          # kit mostra por que caiu
 
 
@@ -151,7 +154,7 @@ def test_entrada_invalida_422(ambiente):
 
 def test_muitas_linhas_corta_em_15_e_conta_o_resto():
     r = tae.Relatorio(dia="2026-12-02", modo="simulacao", desligar=[dict(LINHA, sku=f"S{i}") for i in range(40)])
-    texto = json.dumps(tae.montar(r).blocos, ensure_ascii=False)
+    texto = json.dumps(tae.montar(r).reserva, ensure_ascii=False)
     assert "desligaria *40 produtos*" in texto and "e mais 25" in texto
 
 
@@ -159,7 +162,7 @@ def test_separa_por_canal_e_kit_arrastado_aponta_o_componente():
     r = tae.Relatorio(dia="2026-12-02", modo="simulacao", desligar=[
         dict(LINHA, canal="shopee", sku="S1"), dict(LINHA, canal="tiktok", sku="T1"),
         dict(LINHA, canal="tiktok", sku="KIT9", motivo="componente T1 desligado no canal")])
-    texto = json.dumps(tae.montar(r).blocos, ensure_ascii=False)
+    texto = json.dumps(tae.montar(r).reserva, ensure_ascii=False)
     assert texto.index("*TikTok*") < texto.index("`T1`") < texto.index("*Shopee*") < texto.index("`S1`")
     assert "`KIT9`" in texto and "sai junto com o `T1`" in texto and "*ML*" not in texto
 
@@ -170,7 +173,7 @@ def test_modo_lista_mostra_o_que_foi_feito_de_verdade_no_topo():
                                       skus=["T1"]),
                                  dict(marca="apice", canal="tiktok", anuncio="98", acao="religar",
                                       resultado="erro: 12052700 produto em revisão", skus=["T2"])])
-    texto = json.dumps(tae.montar(r).blocos, ensure_ascii=False)
+    texto = json.dumps(tae.montar(r).reserva, ensure_ascii=False)
     assert "só nos produtos da lista de teste" in texto and "desliguei *1 anúncio*" in texto
     assert "1 não deu certo" in texto
     assert texto.index("Desliguei*") < texto.index("Não consegui*") < texto.index("não consegui religar")
@@ -202,6 +205,68 @@ def test_feito_sem_linha_no_plano_nao_inventa_numero_e_nao_repete_sku():
     feito = dict(marca="apice", canal="tiktok", anuncio="99", acao="desligar", resultado="ok", skus=["T9"])
     r = tae.Relatorio(dia="2026-12-03", modo="lista", executado=[feito, dict(feito, anuncio="98")],
                       desligar=[dict(LINHA, sku="KIT1", motivo="componente A, B desligado no canal")])
-    texto = json.dumps(tae.montar(r).blocos, ensure_ascii=False)
+    texto = json.dumps(tae.montar(r).reserva, ensure_ascii=False)
     assert texto.count("`T9` Ápice · TikTok") == 1 and "– un" not in texto
     assert "sai junto com o `A, B`" in texto
+
+
+# --- Tabela Markdown (usuário, 03/12: nome do produto, em tabela) ---
+
+def _tabela(r) -> list[str]:
+    (bloco,) = [b for b in tae.montar(r).blocos if b["type"] == "markdown"]
+    return bloco["text"].split("\n")
+
+
+def test_tabela_traz_nome_numeros_e_some_com_a_coluna_obs_vazia():
+    r = tae.Relatorio(dia="2026-12-03", modo="simulacao",
+                      desligar=[dict(LINHA, nome="Creme | de *Pentear* 500g")], alertar=[dict(LINHA, sku="X_1", cobertura=3.3)])
+    cab, alinha, desl, risco = _tabela(r)
+    assert cab == "| Situação | SKU | Produto | Marca | Estoque | Vende/dia | Acaba em |"
+    assert alinha == "| :-- | :-- | :-- | :-- | --: | --: | --: |"
+    # `|` no nome quebraria a tabela e `*` viraria negrito
+    assert desl == "| 🔴 Desligaria | `20563` | Creme / de \\*Pentear\\* 500g | Ápice | 1.643 | 898 | 1,8 dia |"
+    assert risco == "| ⚠️ Em risco | `X_1` | – | Ápice | 1.643 | 898 | 3,3 dias |"   # sem nome: só o código, sem escape dentro do código
+
+
+def test_tabela_explica_kit_arrastado_saida_somada_e_o_que_nao_tocou():
+    somada = "saída somada do 20688 (avulso e kits) só cobre 1,9 dia(s): sai quem mais vende"
+    r = tae.Relatorio(dia="2026-12-03", modo="simulacao", desligar=[
+        KIT, dict(LINHA, sku="KIT073", cobertura=3.05, motivo=somada),
+        dict(LINHA, sku="20688", cobertura=2.4, motivo=somada), dict(LINHA, canal="shopee", sku="S1")],
+        nao_tocou=[dict(LINHA, canal="ml", sku="M1", motivo="pausado por outra pessoa: robô não religa")])
+    linhas = _tabela(r)
+    assert linhas[0].startswith("| Situação | Canal | SKU |") and linhas[0].endswith("| Acaba em | Obs. |")
+    por_sku = {l.split("|")[3].strip(): l for l in linhas[2:]}
+    # a coluna mostra a conta que decide (avulso + kits), não a do SKU sozinho
+    assert "| 1,9 dia | contando os kits que levam o `20688` |" in por_sku["`KIT073`"]
+    assert "| 1,9 dia | contando os kits que levam ele |" in por_sku["`20688`"]
+    assert "| kit: sai junto com o `20563` |" in por_sku["`KIT069`"]
+    assert por_sku["`S1`"].startswith("| 🔴 Desligaria | Shopee |")
+    assert por_sku["`M1`"].startswith("| ✋ Não mexi | ML |") and "pausado por outra pessoa" in por_sku["`M1`"]
+    assert linhas.index(por_sku["`KIT069`"]) > linhas.index(por_sku["`20688`"])   # kit arrastado no fim do canal
+
+
+def test_tabela_no_teste_mostra_feito_e_erro_no_topo_sem_repetir_no_plano():
+    r = tae.Relatorio(dia="2026-12-03", modo="lista", desligar=[dict(LINHA, sku="T1", nome="Sérum"), dict(LINHA, sku="T3")],
+                      executado=[dict(marca="apice", canal="tiktok", anuncio="98", acao="religar",
+                                      resultado="erro: 12052700 produto em revisão", skus=["T2"]),
+                                 dict(marca="apice", canal="tiktok", anuncio="99", acao="desligar", resultado="ok",
+                                      skus=["T1"])])
+    linhas = _tabela(r)[2:]
+    assert [l.split("|")[1].strip() for l in linhas] == ["🔴 Desliguei", "❌ Não consegui religar",
+                                                         "🟠 No limite (fora do teste)"]
+    assert "`T1` | Sérum |" in linhas[0] and "12052700 produto em revisão" in linhas[1] and "`T3`" in linhas[2]
+
+
+def test_tabela_corta_em_40_e_relatorio_vazio_fica_sem_tabela():
+    r = tae.Relatorio(dia="2026-12-02", modo="simulacao", desligar=[dict(LINHA, sku=f"S{i}") for i in range(45)])
+    linhas = _tabela(r)
+    assert len(linhas) == 2 + tae.MAX_TABELA + 2 and linhas[-1] == "_e mais 5_"
+    vazio = tae.montar(tae.Relatorio(dia="2026-12-02", modo="simulacao"))
+    assert vazio.blocos == vazio.reserva and all(b["type"] != "markdown" for b in vazio.blocos)
+
+
+def test_disparo_manual_tem_chave_propria():
+    base = dict(dia="2026-12-03", modo="simulacao")
+    assert tae.chave(tae.Relatorio(**base, rodada="ZfeMzXNA")) == "anuncios-estoque:2026-12-03:simulacao:ZfeMzXNA"
+    assert tae.chave(tae.Relatorio(**base)) == "anuncios-estoque:2026-12-03:simulacao"

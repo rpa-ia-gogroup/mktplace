@@ -93,6 +93,18 @@ def _campos_do_post(canal: str, texto: str, blocos: Optional[list[dict]],
     return campos
 
 
+def _postar(chamar: Chamador, token: str, canal: str, texto: str, blocos: Optional[list[dict]],
+            metadata: str, reserva: Optional[list[dict]]) -> None:
+    """Com `reserva`, blocos recusados pelo Slack nao derrubam o aviso: a mensagem sai no layout
+    garantido. Se o problema nao eram os blocos, a 2a tentativa falha igual e o erro sobe."""
+    try:
+        chamar(token, "chat.postMessage", _campos_do_post(canal, texto, blocos, metadata))
+    except SlackFalhou:
+        if not reserva:
+            raise
+        chamar(token, "chat.postMessage", _campos_do_post(canal, texto, reserva, metadata))
+
+
 def enviar_dm_sem_repetir(
     token: str,
     destinatarios: list[str],
@@ -100,6 +112,7 @@ def enviar_dm_sem_repetir(
     chave: str,
     *,
     blocos: Optional[list[dict]] = None,
+    reserva: Optional[list[dict]] = None,
     chamar: Chamador = _slack,
 ) -> ResultadoEnvio:
     """Manda `texto` (e `blocos`, quando houver) no privado de cada destinatario (e-mail do Slack) que
@@ -127,7 +140,7 @@ def enviar_dm_sem_repetir(
                 ja_tinham += 1
                 continue
             t, b = com_nome(texto, blocos, pessoa)
-            chamar(token, "chat.postMessage", _campos_do_post(canal, t, b, metadata))
+            _postar(chamar, token, canal, t, b, metadata, com_nome(texto, reserva, pessoa)[1])
             enviados += 1
         except SlackFalhou as exc:
             falhas.append(str(exc))
@@ -159,6 +172,7 @@ def postar_no_canal_sem_repetir(
     chave: str,
     *,
     blocos: Optional[list[dict]] = None,
+    reserva: Optional[list[dict]] = None,
     chamar: Chamador = _slack,
 ) -> bool:
     """Posta num canal (id `C...`) se a `chave` nao estiver no historico recente. Devolve se postou.
@@ -172,9 +186,10 @@ def postar_no_canal_sem_repetir(
     })
     if _ja_tem_a_chave(historico.get("messages") or [], chave):
         return False
-    t, b = com_nome(texto, blocos, {"profile": {"first_name": "time"}})   # "Fala{NOME}!" -> "Fala, time!"
+    time = {"profile": {"first_name": "time"}}   # "Fala{NOME}!" -> "Fala, time!"
+    t, b = com_nome(texto, blocos, time)
     metadata = json.dumps({"event_type": EVENTO_METADATA, "event_payload": {"chave": chave}})
-    chamar(token, "chat.postMessage", _campos_do_post(canal, t, b, metadata))
+    _postar(chamar, token, canal, t, b, metadata, com_nome(texto, reserva, time)[1])
     return True
 
 
