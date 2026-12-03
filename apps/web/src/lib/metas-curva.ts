@@ -31,6 +31,10 @@ interface DiaDaCurva {
  * nov/26: dia normal = fator do dia da semana do canal (ago–out/26); dias de
  * evento = multiplicador sobre um dia normal. ML pelo nov/25 real; Shopee sem
  * historico de Black, pico pelas datas duplas de 2026 (3,5x).
+ *
+ * dez/26 (aba Curva da planilha de dezembro): formato da receita diaria do site em
+ * dez/25, com 1,00 = dia medio dessa base. 12/12 = 3,0x na Shopee e 1,8x no ML;
+ * dias 21 a 31 a 75% da base.
  */
 const CURVAS: Record<string, DiaDaCurva[]> = {
   "2026-11": [
@@ -64,6 +68,39 @@ const CURVAS: Record<string, DiaDaCurva[]> = {
     { evento: "Fim de semana Black", ml: 1.6, shopee: 1.6 },
     { evento: "Fim de semana Black", ml: 1.55, shopee: 1.55 },
     { evento: "Cyber Monday", ml: 1.45, shopee: 1.45 },
+  ],
+  "2026-12": [
+    { evento: null, ml: 1.189699, shopee: 1.189699 },
+    { evento: null, ml: 1.189699, shopee: 1.189699 },
+    { evento: null, ml: 0.964443, shopee: 0.964443 },
+    { evento: null, ml: 0.90678, shopee: 0.90678 },
+    { evento: null, ml: 0.897174, shopee: 0.897174 },
+    { evento: null, ml: 0.861123, shopee: 0.861123 },
+    { evento: null, ml: 1.248248, shopee: 1.248248 },
+    { evento: null, ml: 1.12702, shopee: 1.12702 },
+    { evento: null, ml: 1.058964, shopee: 1.058964 },
+    { evento: null, ml: 1.06802, shopee: 1.06802 },
+    { evento: null, ml: 1.090383, shopee: 1.090383 },
+    { evento: "12/12", ml: 1.930498, shopee: 3.217496 },
+    { evento: null, ml: 1.168973, shopee: 1.168973 },
+    { evento: null, ml: 1.134593, shopee: 1.134593 },
+    { evento: null, ml: 1.100213, shopee: 1.100213 },
+    { evento: null, ml: 1.112549, shopee: 1.112549 },
+    { evento: null, ml: 1.065875, shopee: 1.065875 },
+    { evento: null, ml: 0.974925, shopee: 0.974925 },
+    { evento: null, ml: 0.941963, shopee: 0.941963 },
+    { evento: null, ml: 0.972107, shopee: 0.972107 },
+    { evento: null, ml: 0.80437, shopee: 0.80437 },
+    { evento: null, ml: 0.619458, shopee: 0.619458 },
+    { evento: null, ml: 0.570892, shopee: 0.570892 },
+    { evento: null, ml: 0.397056, shopee: 0.397056 },
+    { evento: null, ml: 0.586707, shopee: 0.586707 },
+    { evento: null, ml: 0.816344, shopee: 0.816344 },
+    { evento: null, ml: 0.751338, shopee: 0.751338 },
+    { evento: null, ml: 0.849143, shopee: 0.849143 },
+    { evento: null, ml: 0.74109, shopee: 0.74109 },
+    { evento: null, ml: 0.74741, shopee: 0.74741 },
+    { evento: null, ml: 0.507255, shopee: 0.507255 },
   ],
 };
 
