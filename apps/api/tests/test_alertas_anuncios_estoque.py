@@ -61,7 +61,10 @@ def test_envia_so_aos_destinatarios_do_robo_com_chave_do_dia(ambiente):
     assert "Fala{nome}!" in texto and "só simulando, não mexi em nada" in texto
     assert ":red_circle: Desligaria*" in texto and "`20563` Ápice —" in texto
     # o que vai primeiro é a tabela; os tópicos acima são a reserva, se o Slack recusar o bloco novo
-    assert [b["type"] for b in kwargs["blocos"]] == ["section", "markdown", "divider", "context"]
+    assert [b["type"] for b in kwargs["blocos"]] == ["section", "markdown"]
+    # sem rodapé: contadores e avisos do Airflow não vão para o Slack (ficam no histórico)
+    tudo = json.dumps(kwargs["blocos"] + kwargs["reserva"], ensure_ascii=False)
+    assert "zerados" not in tudo and "sem composição" not in tudo and "sem venda suficiente" not in tudo
     assert "| 🔴 Desligaria | `20563` |" in kwargs["blocos"][1]["text"]
     assert "sai junto com o `20563`" in texto          # kit mostra por que caiu
 
@@ -102,8 +105,7 @@ def test_canal_do_projeto_recebe_so_o_tiktok(ambiente, monkeypatch):
     assert args[1] == "C-TTK" and args[3] == "anuncios-estoque:2026-12-02:simulacao"
     texto = json.dumps(kwargs["blocos"], ensure_ascii=False)
     assert "`20563`" in texto and "10125" not in texto and "Shopee" not in texto
-    assert "Curva ABC" in texto and "ml/barbours" not in texto
-    assert "zerados" not in texto                      # contador do dia inteiro não entra no recorte
+    assert "Curva ABC" not in texto and "ml/barbours" not in texto and "zerados" not in texto   # sem rodapé
     assert "10125" in json.dumps(enviar.chamadas[0][1]["blocos"])   # a DM segue completa
 
 

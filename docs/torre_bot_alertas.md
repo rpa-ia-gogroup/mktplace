@@ -181,13 +181,17 @@ fase inicial tudo dele vai também para o `#proj-ttk-liga-desliga` (id em `ANUNC
 padrão no `config.py`; o bot Torre precisa ser membro do canal):
 
 - **Relatório do dia:** o mesmo POST posta no canal o recorte TikTok (desligou, religou, não conseguiu,
-  em risco, avisos), uma vez por chave (dia + modo + o que foi feito). DM e canal são independentes: se
+  em risco), uma vez por chave (dia + modo + o que foi feito). DM e canal são independentes: se
   um falhar o outro sai e a rota responde 502, para o DAG tentar de novo.
 - **Formato (03/12):** abertura + uma tabela Markdown (bloco `markdown` do Slack) com situação, SKU,
   nome do produto (vem do Bling pelo Airflow, sem código de barras nem prateleira), marca, estoque,
   venda/dia e quando acaba; a coluna Obs. explica kit arrastado, saída somada e o que o robô não tocou.
   Uma tabela só por mensagem. O layout antigo em tópicos vai junto como reserva: se o Slack recusar o
   bloco novo, é ele que sai (`slack_dm._postar`).
+- **Sem rodapé (03/12, usuário: "não mande isso"):** os contadores do dia (zerados, ok, sem venda
+  suficiente) e os avisos do Airflow (kits pela API ou tabela antiga, curva ABC pela cópia, status não
+  lido, carga atrasada) não vão mais para o Slack, nem na DM nem no canal. Continuam gravados no
+  histórico (`audit.robo_anuncios_relatorio`) e aparecem no MCP `torre_robo_anuncios`.
 - **Tabela longa:** o Slack mostra umas 8 linhas e recolhe o resto ("Abrir tabela completa"). Acima
   disso a mensagem leva uma nota dizendo quantas linhas são. As linhas vão na ordem do número da
   coluna "Acaba em" (na saída somada, o da soma).
@@ -232,7 +236,8 @@ Pinheiro e Pedro Lucas Amorim), executa no TikTok e responde na thread.
   feita, recusada). Vale a ordem confirmada no "Recebi"; editar a mensagem depois não muda nada.
 - **A ordem manda sobre a regra:** o anúncio mexido por ordem fica travado (Variable
   `ROBO_ANUNCIOS_TRAVAS` no Airflow) e o robô das 8h não toca nele até mandarem liberar. Os travados
-  aparecem todo dia nos avisos do relatório.
+  vão todo dia nos avisos do relatório (histórico e MCP). Na mensagem do Slack os avisos não aparecem
+  mais: antes de ligar o modo real, os travados precisam virar linha da tabela.
 - **Cuidados:** só TikTok; só mexe no anúncio cujo status leu; banido/em revisão não é tocado; não
   tira do ar um anúncio inteiro por causa de uma variação quando as outras têm saldo.
 - **Modo:** `"ordens_modo"` na Variable `ROBO_ANUNCIOS_CFG`: `simulacao` (padrão: responde o que faria,
