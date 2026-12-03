@@ -219,13 +219,13 @@ def _tabela(r) -> list[str]:
 
 def test_tabela_traz_nome_numeros_e_some_com_a_coluna_obs_vazia():
     r = tae.Relatorio(dia="2026-12-03", modo="simulacao",
-                      desligar=[dict(LINHA, nome="Creme | de *Pentear* 500g")], alertar=[dict(LINHA, sku="X1", cobertura=3.3)])
+                      desligar=[dict(LINHA, nome="Creme | de *Pentear* 500g")], alertar=[dict(LINHA, sku="X_1", cobertura=3.3)])
     cab, alinha, desl, risco = _tabela(r)
     assert cab == "| Situação | SKU | Produto | Marca | Estoque | Vende/dia | Acaba em |"
     assert alinha == "| :-- | :-- | :-- | :-- | --: | --: | --: |"
     # `|` no nome quebraria a tabela e `*` viraria negrito
     assert desl == "| 🔴 Desligaria | `20563` | Creme / de \\*Pentear\\* 500g | Ápice | 1.643 | 898 | 1,8 dia |"
-    assert risco == "| ⚠️ Em risco | `X1` | – | Ápice | 1.643 | 898 | 3,3 dias |"   # sem nome no cadastro: só o código
+    assert risco == "| ⚠️ Em risco | `X_1` | – | Ápice | 1.643 | 898 | 3,3 dias |"   # sem nome: só o código, sem escape dentro do código
 
 
 def test_tabela_explica_kit_arrastado_saida_somada_e_o_que_nao_tocou():

@@ -177,6 +177,11 @@ def _celula(s: str, n: int = 48) -> str:
     return re.sub(r"([*_`\\])", r"\\\1", s if len(s) <= n else s[: n - 1] + "…")
 
 
+def _cod(s: str) -> str:
+    """Código em letra de máquina: ali dentro o Slack não lê escape, então só tira o que quebra."""
+    return "`" + str(s).replace("|", "/").replace("`", "'") + "`"
+
+
 def _celulas(situacao: str, l: Linha, obs: str, com_canal: bool) -> list[str]:
     acaba = _dias(l.cobertura) if l.cobertura is not None else "–"
     somada = _SOMADA.search(l.motivo)
@@ -184,15 +189,15 @@ def _celulas(situacao: str, l: Linha, obs: str, com_canal: bool) -> list[str]:
         obs = _celula(obs, 90)
     elif l.motivo.startswith("componente"):   # kit que cai junto com um componente
         comp = l.motivo[len("componente"):].split(" desligado")[0].strip() or "?"
-        obs = f"kit: sai junto com o `{_celula(comp)}`"
+        obs = f"kit: sai junto com o {_cod(comp)}"
     elif somada:   # o número que decide é o da soma (avulso + kits), não o do SKU sozinho
         acaba = _dias(float(somada.group(2).replace(",", ".")))
         obs = "contando os kits que levam " + ("ele" if somada.group(1) == l.sku
-                                               else f"o `{_celula(somada.group(1))}`")
+                                               else f"o {_cod(somada.group(1))}")
     elif l.motivo and not l.motivo.startswith("cobertura"):   # não tocados: o motivo é a notícia
         obs = _celula(l.motivo, 90)
     return ([situacao] + ([CANAIS.get(l.canal, l.canal)] if com_canal else [])
-            + [f"`{_celula(l.sku)}`", _celula(l.nome or "–"), MARCAS.get(l.marca, l.marca),
+            + [_cod(l.sku), _celula(l.nome or "–"), MARCAS.get(l.marca, l.marca),
                _n(l.estoque), _n(l.x), acaba, obs])
 
 
