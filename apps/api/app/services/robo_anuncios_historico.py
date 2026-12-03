@@ -80,6 +80,8 @@ def consultar(db: Session, desde: date, ate: date, canal: Optional[str] = None, 
                          if (not canal or l.canal == canal) and (not marca or l.marca == marca)
                          and (not ts or _casa(l, ts))]
                      for s in SECOES}
+        # com busca, o que foi executado é só o dos produtos achados (ou de SKU igual a um termo)
+        achados = {_plano(x.sku) for v in filtradas.values() for x in v} | set(ts)
         dias.append({
             "dia": r.dia.isoformat(), "modo": m, "recebido_em": str(recebido_em),
             "contagens": {**{s: len(v) for s, v in filtradas.items()},
@@ -88,7 +90,8 @@ def consultar(db: Session, desde: date, ate: date, canal: Optional[str] = None, 
             "cortadas": {s: len(v) - max_linhas for s, v in filtradas.items() if len(v) > max_linhas},
             "avisos": r.avisos,
             "executado": [e.model_dump() for e in r.executado
-                          if (not canal or e.canal == canal) and (not marca or e.marca == marca)][:max_linhas],
+                          if (not canal or e.canal == canal) and (not marca or e.marca == marca)
+                          and (not ts or any(_plano(x) in achados for x in e.skus))][:max_linhas],
         })
     todos = (desde + timedelta(days=i) for i in range((ate - desde).days + 1))
     avisos = []
