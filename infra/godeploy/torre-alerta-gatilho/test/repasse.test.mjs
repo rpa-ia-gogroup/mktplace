@@ -35,5 +35,6 @@ test("cada cron do gatilho aponta para a sua rota na API", () => {
     "/cron/report-diario": `${base}/report-diario`,
     "/cron/vence-hoje": `${base}/expedicao-dia?momento=manha`,
     "/cron/corte-coleta": `${base}/expedicao-dia?momento=corte`,
+    "/cron/vigia-robo-anuncios": `${base}/anuncios-estoque/vigia`,
   });
 });
