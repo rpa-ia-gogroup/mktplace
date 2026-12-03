@@ -280,6 +280,29 @@ def test_tabela_corta_em_40_e_relatorio_vazio_fica_sem_tabela():
     assert vazio.blocos == vazio.reserva and all(b["type"] != "markdown" for b in vazio.blocos)
 
 
+def test_motivo_de_nao_agir_e_recados_entram_na_abertura_dos_dois_layouts():
+    travados = ("2 produto(s) travados por ordem no Slack (não mexo até mandarem liberar): "
+                "40159 (fora do ar), 10125 (no ar).")
+    m = tae.montar(tae.Relatorio(dia="2026-12-04", modo="simulacao", desligar=[LINHA], recados=[travados],
+                                 sem_acao="o estoque do Bling está atrasado", avisos=["Kits: 349 pela API do Bling"]))
+    for blocos in (m.blocos, m.reserva):
+        abertura = blocos[0]["text"]["text"]
+        assert ("Hoje não mexi em nada: o estoque do Bling está atrasado. Se estivesse tudo certo, "
+                "eu desligaria *1 produto*") in abertura
+        assert "Ainda estou só simulando" not in abertura and abertura.endswith(f"\n• {travados}")
+    assert "Kits: 349" not in json.dumps(m.blocos + m.reserva, ensure_ascii=False)   # aviso técnico segue fora
+
+    teto = tae.montar(tae.Relatorio(dia="2026-12-04", modo="real", sem_acao="37 ações passam do teto de 30/dia"))
+    assert "Hoje eu não mexi em nenhum anúncio: 37 ações passam do teto de 30/dia." in teto.reserva[0]["text"]["text"]
+    feito = {"marca": "apice", "canal": "tiktok", "anuncio": "1731", "acao": "desligar", "resultado": "ok",
+             "skus": ["20563"]}
+    parte = tae.montar(tae.Relatorio(dia="2026-12-04", modo="real", executado=[feito], sem_acao="o teto"))
+    assert "nem 2–3 dias de venda. Depois não executei mais nada: o teto." in parte.reserva[0]["text"]["text"]
+
+    hoje = tae.montar(tae.Relatorio(dia="2026-12-04", modo="simulacao", desligar=[LINHA])).blocos[0]["text"]["text"]
+    assert "Ainda estou só simulando" in hoje and "•" not in hoje   # sem recado, a mensagem de hoje não muda
+
+
 def test_disparo_manual_tem_chave_propria():
     base = dict(dia="2026-12-03", modo="simulacao")
     assert tae.chave(tae.Relatorio(**base, rodada="ZfeMzXNA")) == "anuncios-estoque:2026-12-03:simulacao:ZfeMzXNA"
