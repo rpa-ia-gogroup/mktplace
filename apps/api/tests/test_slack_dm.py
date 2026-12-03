@@ -12,6 +12,7 @@ from app.services.slack_dm import (
     ResultadoEnvio,
     SlackFalhou,
     enviar_dm_sem_repetir,
+    postar_no_canal_sem_repetir,
 )
 
 CHAVE = "shopee:2026-11-03T13:02:00+00:00"
@@ -143,3 +144,23 @@ def test_erro_de_rede_nunca_carrega_o_token(monkeypatch):
     with pytest.raises(SlackFalhou) as erro:
         enviar_dm_sem_repetir("xoxb-segredo", ["a@x.com"], "oi", CHAVE)
     assert "xoxb-segredo" not in str(erro.value)
+
+
+def test_canal_posta_uma_vez_por_chave_e_nada_se_o_historico_falhar():
+    postados: list[dict] = []
+
+    def slack(_token: str, metodo: str, campos: dict) -> dict:
+        if metodo == "conversations.history":
+            return {"ok": True, "messages": [{"metadata": json.loads(p["metadata"])} for p in postados]}
+        postados.append(campos)
+        return {"ok": True}
+
+    assert postar_no_canal_sem_repetir("t", "C1", "Fala{nome}!", CHAVE, chamar=slack) is True
+    assert postar_no_canal_sem_repetir("t", "C1", "Fala{nome}!", CHAVE, chamar=slack) is False
+    assert len(postados) == 1 and postados[0]["channel"] == "C1" and postados[0]["text"] == "Fala, time!"
+
+    def sem_escopo(_token: str, metodo: str, _campos: dict) -> dict:
+        raise SlackFalhou(f"{metodo}: missing_scope")
+
+    with pytest.raises(SlackFalhou):
+        postar_no_canal_sem_repetir("t", "C1", "x", "outra", chamar=sem_escopo)

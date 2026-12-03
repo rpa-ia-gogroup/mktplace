@@ -39,8 +39,10 @@ def ambiente(monkeypatch):
     monkeypatch.setattr(s, "slack_bot_token", SecretStr("xoxb-token"))
     monkeypatch.setattr(s, "anuncios_estoque_destinatarios", "dono@x.com")
     monkeypatch.setattr(s, "expedicao_alerta_destinatarios", "outro@x.com")
+    monkeypatch.setattr(s, "anuncios_estoque_canal_tiktok", "C-TTK")
     enviar = _Espiao(devolve=ResultadoEnvio(enviados=1, ja_tinham=0))
     monkeypatch.setattr(rota, "enviar_dm_sem_repetir", enviar)
+    monkeypatch.setattr(rota, "postar_no_canal_sem_repetir", _Espiao(devolve=True))
     return TestClient(app), enviar
 
 
@@ -83,6 +85,62 @@ def test_slack_falhou_502_sem_vazar_detalhe(ambiente, monkeypatch):
     monkeypatch.setattr(rota, "enviar_dm_sem_repetir", _Espiao(levanta=SlackFalhou("dono@x.com: erro")))
     r = _post(cliente)
     assert r.status_code == 502 and "dono@x.com" not in r.text
+
+
+def test_canal_do_projeto_recebe_so_o_tiktok(ambiente, monkeypatch):
+    cliente, enviar = ambiente
+    postar = _Espiao(devolve=True)
+    monkeypatch.setattr(rota, "postar_no_canal_sem_repetir", postar)
+    corpo = dict(CORPO, desligar=[LINHA, dict(LINHA, canal="shopee", sku="10125")],
+                 avisos=["Status dos anúncios ml/barbours não lido (HTTPError): nada mexido.", "Curva ABC indisponível"])
+    r = _post(cliente, corpo=corpo)
+    assert r.status_code == 200 and r.json()["canal"] is True
+    args, kwargs = postar.chamadas[0]
+    assert args[1] == "C-TTK" and args[3] == "anuncios-estoque:2026-12-02:simulacao"
+    texto = json.dumps(kwargs["blocos"], ensure_ascii=False)
+    assert "`20563`" in texto and "10125" not in texto and "Shopee" not in texto
+    assert "Curva ABC" in texto and "ml/barbours" not in texto
+    assert "zerados" not in texto                      # contador do dia inteiro não entra no recorte
+    assert "10125" in json.dumps(enviar.chamadas[0][1]["blocos"])   # a DM segue completa
+
+
+def test_canal_e_dm_sao_independentes_e_qualquer_falha_da_502(ambiente, monkeypatch):
+    cliente, enviar = ambiente
+    monkeypatch.setattr(rota, "postar_no_canal_sem_repetir", _Espiao(levanta=SlackFalhou("not_in_channel")))
+    assert _post(cliente).status_code == 502 and len(enviar.chamadas) == 1   # a DM saiu
+    postar = _Espiao(devolve=True)
+    monkeypatch.setattr(rota, "postar_no_canal_sem_repetir", postar)
+    monkeypatch.setattr(rota, "enviar_dm_sem_repetir", _Espiao(levanta=SlackFalhou("erro")))
+    assert _post(cliente).status_code == 502 and len(postar.chamadas) == 1   # o canal recebeu
+    monkeypatch.setattr(rota.settings, "anuncios_estoque_canal_tiktok", "")
+    monkeypatch.setattr(rota, "enviar_dm_sem_repetir", enviar)
+    r = _post(cliente)
+    assert r.status_code == 200 and "canal" not in r.json() and len(postar.chamadas) == 1   # sem canal: só DM
+
+
+def test_erro_do_robo_vai_para_o_canal_do_projeto(ambiente, monkeypatch):
+    cliente, enviar = ambiente
+    postar = _Espiao(devolve=True)
+    monkeypatch.setattr(rota, "postar_no_canal_sem_repetir", postar)
+    erro = {"dia": "2026-12-03", "etapa": "ler o status dos anúncios", "erro": "RuntimeError: Data `Mart` vazio",
+            "tentativa": 1, "tentativas": 2}
+
+    def avisar(corpo, token=SEGREDO):
+        return cliente.post(URL + "/erro", json=corpo, headers={"X-Alerta-Token": token})
+
+    r = avisar(erro)
+    assert r.status_code == 200 and r.json() == {"postou": True} and enviar.chamadas == []
+    args, kwargs = postar.chamadas[0]
+    texto = json.dumps(kwargs["blocos"], ensure_ascii=False)
+    assert args[1] == "C-TTK" and "ler o status dos anúncios" in texto and "tentativa 1 de 2" in texto
+    assert "Data 'Mart' vazio" in texto and "não cheguei a mexer" in texto
+    assert avisar(dict(erro, tentativa=2, agiu=True)).status_code == 200
+    texto2 = json.dumps(postar.chamadas[1][1]["blocos"], ensure_ascii=False)
+    assert "Não tento mais hoje" in texto2 and "já ter mexido" in texto2
+    assert postar.chamadas[1][0][3] != args[3]         # cada tentativa tem a sua chave
+    assert avisar(erro, token="x").status_code == 401
+    monkeypatch.setattr(rota.settings, "anuncios_estoque_canal_tiktok", "")
+    assert avisar(erro).status_code == 503 and len(postar.chamadas) == 2
 
 
 def test_entrada_invalida_422(ambiente):
