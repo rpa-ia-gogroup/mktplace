@@ -27,7 +27,7 @@ test("novembro/26 tem curva para ML e Shopee, nao para TikTok", () => {
   assert.equal(temCurva("2026-11", "ml"), true);
   assert.equal(temCurva("2026-11", "shopee"), true);
   assert.equal(temCurva("2026-11", "tiktok"), false);
-  assert.equal(temCurva("2026-12", "ml"), false);
+  assert.equal(temCurva("2027-01", "ml"), false);
 });
 
 test("pesos de novembro somam como na aba Curva", () => {
@@ -38,7 +38,7 @@ test("pesos de novembro somam como na aba Curva", () => {
 });
 
 test("sem curva, todo dia pesa igual (a conta linear de sempre)", () => {
-  assert.deepEqual(pesosDoMes("2026-12", "ml"), Array(31).fill(1));
+  assert.deepEqual(pesosDoMes("2027-01", "ml"), Array(31).fill(1));
   assert.deepEqual(pesosDoMes("2026-11", "tiktok"), Array(30).fill(1));
 });
 
@@ -46,7 +46,26 @@ test("meta do dia = meta do mes x peso do dia / soma dos pesos (aba Meta diaria)
   perto(metaDoDia(1_000_000, "2026-11", "shopee", 11), 89149.2613346918);
   perto(metaDoDia(1_000_000, "2026-11", "ml", 1), 26732.133115111836);
   perto(metaDoDia(1_000_000, "2026-11", "shopee", 2), 22414.671421293933);
-  perto(metaDoDia(3_100_000, "2026-12", "ml", 5), 100_000);
+  perto(metaDoDia(3_100_000, "2027-01", "ml", 5), 100_000);
+});
+
+test("dezembro/26: curva da planilha de dezembro (pico no 12/12, fim de ano mais fraco)", () => {
+  assert.equal(temCurva("2026-12", "ml"), true);
+  assert.equal(temCurva("2026-12", "tiktok"), false);
+  assert.equal(pesosDoMes("2026-12", "shopee").length, 31);
+  // Esperados tirados da aba Meta diaria (celula / meta do mes x 1.000.000), nao desta conta.
+  perto(metaDoDia(1_000_000, "2026-12", "shopee", 1), 38776.0075, 0.1);
+  perto(metaDoDia(1_000_000, "2026-12", "shopee", 12), 104868.2691, 0.1);
+  perto(metaDoDia(1_000_000, "2026-12", "ml", 12), 65675.8881, 0.1);
+  perto(metaDoDia(1_000_000, "2026-12", "ml", 24), 13507.9079, 0.1);
+  // % acumulado da aba Resumo: ate 17/12 e ate 20/12.
+  perto(fracaoAte("2026-12", "shopee", 17), 0.6649, 0.0001);
+  perto(fracaoAte("2026-12", "ml", 20), 0.7486, 0.0001);
+  assert.equal(eventoDoDia("2026-12-12"), "12/12");
+  assert.equal(eventoDoDia("2026-12-25"), null);
+  let total = 0;
+  for (let d = 1; d <= 31; d++) total += metaDoDia(2_000_000, "2026-12", "shopee", d);
+  perto(total, 2_000_000);
 });
 
 test("as metas dos dias somam a meta do mes", () => {
@@ -61,7 +80,7 @@ test("fracaoAte acumula os pesos ate o fim do dia (aba Curva, % acum.)", () => {
   perto(fracaoAte("2026-11", "shopee", 11), 0.35, 0.001);
   assert.equal(fracaoAte("2026-11", "ml", 0), 0);
   assert.equal(fracaoAte("2026-11", "ml", 30), 1);
-  perto(fracaoAte("2026-12", "ml", 10), 10 / 31, 1e-12);
+  perto(fracaoAte("2027-01", "ml", 10), 10 / 31, 1e-12);
 });
 
 test("eventoDoDia traz o nome do evento da curva", () => {
@@ -69,7 +88,7 @@ test("eventoDoDia traz o nome do evento da curva", () => {
   assert.equal(eventoDoDia("2026-11-27"), "Black Friday");
   assert.equal(eventoDoDia("2026-11-02"), "Finados (feriado)");
   assert.equal(eventoDoDia("2026-11-03"), null);
-  assert.equal(eventoDoDia("2026-12-01"), null);
+  assert.equal(eventoDoDia("2027-01-01"), null);
 });
 
 // Mesma forma do mes real (5 marcas na Shopee, 4 no ML, sem TikTok), metas ficticias:
@@ -139,7 +158,7 @@ test("fracaoDoEscopo pondera a curva de cada canal pela meta (acumulado da aba M
 test("escopoTemCurva: algum canal do escopo com curva no mes", () => {
   assert.equal(escopoTemCurva(NOVEMBRO, "2026-11"), true);
   assert.equal(escopoTemCurva([{ brand: "kokeshi", channel: "tiktok", meta_gmv: 1 }], "2026-11"), false);
-  assert.equal(escopoTemCurva(NOVEMBRO, "2026-12"), false);
+  assert.equal(escopoTemCurva(NOVEMBRO, "2027-01"), false);
 });
 
 const sem = { tiktok_gmv: null, ml_gmv: null, shopee_gmv: null };
