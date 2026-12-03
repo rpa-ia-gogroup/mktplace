@@ -39,6 +39,8 @@ MAX_SECAO = 3000
 class Mensagem:
     texto: str
     blocos: list[dict] = field(default_factory=list)
+    #: layout garantido, enviado se o Slack recusar `blocos` (bloco novo, limite nao documentado)
+    reserva: list[dict] = field(default_factory=list)
 
 
 def _url(caminho: str, **params: Optional[str]) -> str:

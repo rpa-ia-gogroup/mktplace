@@ -265,7 +265,7 @@ def disparar_anuncios_estoque(
     falhas: list[str] = []
     try:
         r = enviar_dm_sem_repetir(token, destinatarios, msg.texto, torre_anuncios_estoque.chave(relatorio),
-                                  blocos=msg.blocos)
+                                  blocos=msg.blocos, reserva=msg.reserva)
         corpo.update(enviados=r.enviados, ja_tinham=r.ja_tinham)
     except SlackFalhou as exc:
         falhas.append(str(exc))
@@ -275,7 +275,8 @@ def disparar_anuncios_estoque(
         msg_canal = torre_anuncios_estoque.montar(tiktok, contadores=False)
         try:
             corpo["canal"] = postar_no_canal_sem_repetir(
-                token, canal, msg_canal.texto, torre_anuncios_estoque.chave(tiktok), blocos=msg_canal.blocos)
+                token, canal, msg_canal.texto, torre_anuncios_estoque.chave(tiktok), blocos=msg_canal.blocos,
+                reserva=msg_canal.reserva)
         except SlackFalhou as exc:
             falhas.append(str(exc))
     if falhas:
