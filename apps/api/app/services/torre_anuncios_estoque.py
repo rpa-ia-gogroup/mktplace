@@ -36,6 +36,8 @@ MARCAS = {"apice": "Ápice", "barbours": "Barbour's", "kokeshi": "Kokeshi", "les
 MAX_LINHAS = 15
 #: linhas da tabela: o resto vira "+N" (os blocos `markdown` somam até 12 mil caracteres por mensagem)
 MAX_TABELA = 40
+#: o Slack recolhe a tabela depois de umas 8 linhas (visto em 03/12): o resto abre com um clique nela
+LINHAS_A_VISTA = 8
 #: motivo da regra de saída somada (Airflow, regras.py): estoque dividido entre o avulso e os kits
 _SOMADA = re.compile(r"saída somada do (\S+) .*?só cobre (\d+(?:[.,]\d+)?) dia")
 
@@ -182,16 +184,21 @@ def _cod(s: str) -> str:
     return "`" + str(s).replace("|", "/").replace("`", "'") + "`"
 
 
+def _acaba_em(linha: Linha) -> Optional[float]:
+    """Os dias que decidem: na saída somada é o número da soma (avulso + kits), não o do SKU sozinho."""
+    somada = _SOMADA.search(linha.motivo)
+    return float(somada.group(2).replace(",", ".")) if somada else linha.cobertura
+
+
 def _celulas(situacao: str, l: Linha, obs: str, com_canal: bool) -> list[str]:
-    acaba = _dias(l.cobertura) if l.cobertura is not None else "–"
+    acaba = _dias(_acaba_em(l)) if _acaba_em(l) is not None else "–"
     somada = _SOMADA.search(l.motivo)
     if obs:
         obs = _celula(obs, 90)
     elif l.motivo.startswith("componente"):   # kit que cai junto com um componente
         comp = l.motivo[len("componente"):].split(" desligado")[0].strip() or "?"
         obs = f"kit: sai junto com o {_cod(comp)}"
-    elif somada:   # o número que decide é o da soma (avulso + kits), não o do SKU sozinho
-        acaba = _dias(float(somada.group(2).replace(",", ".")))
+    elif somada:
         obs = "contando os kits que levam " + ("ele" if somada.group(1) == l.sku
                                                else f"o {_cod(somada.group(1))}")
     elif l.motivo and not l.motivo.startswith("cobertura"):   # não tocados: o motivo é a notícia
@@ -230,8 +237,8 @@ def tabela(r: Relatorio) -> list[dict]:
             # no teste/real, o que já entrou em "Desliguei" não se repete no plano
             do_canal = [l for l in lista
                         if l.canal == canal and (repete or (l.marca, l.canal, l.sku) not in feitos)]
-            # quem acaba primeiro no topo, kits arrastados no fim
-            do_canal.sort(key=lambda l: (l.motivo.startswith("componente"), l.cobertura or 0))
+            # quem acaba primeiro no topo (pelo número que a coluna mostra), kits arrastados no fim
+            do_canal.sort(key=lambda l: (l.motivo.startswith("componente"), _acaba_em(l) or 0))
             linhas += [(situacao, l, "") for l in do_canal]
     linhas += [("✋ Não mexi", l, "") for l in r.nao_tocou]
     if not linhas:
@@ -246,7 +253,9 @@ def tabela(r: Relatorio) -> list[dict]:
     md = "\n".join("| " + " | ".join(c) + " |" for c in [cab, alinha] + corpo)
     if len(linhas) > MAX_TABELA:
         md += f"\n\n_e mais {len(linhas) - MAX_TABELA}_"
-    return [{"type": "markdown", "text": md}]
+    dica = ([sb.nota(f":point_up: A tabela tem {len(corpo)} linhas: clique nela para abrir inteira.")]
+            if len(corpo) > LINHAS_A_VISTA else [])
+    return [{"type": "markdown", "text": md}] + dica
 
 
 def _plural(n: int, um: str, varios: str) -> str:

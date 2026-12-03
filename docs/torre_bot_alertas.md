@@ -188,6 +188,9 @@ padrão no `config.py`; o bot Torre precisa ser membro do canal):
   venda/dia e quando acaba; a coluna Obs. explica kit arrastado, saída somada e o que o robô não tocou.
   Uma tabela só por mensagem. O layout antigo em tópicos vai junto como reserva: se o Slack recusar o
   bloco novo, é ele que sai (`slack_dm._postar`).
+- **Tabela longa:** o Slack mostra umas 8 linhas e recolhe o resto ("Abrir tabela completa"). Acima
+  disso a mensagem leva uma nota dizendo quantas linhas são. As linhas vão na ordem do número da
+  coluna "Acaba em" (na saída somada, o da soma).
 - **Disparo manual:** rodada disparada à mão no Airflow manda `rodada` no relatório, que entra na chave
   anti-repetição. Quem pediu a rodada recebe a mensagem de novo; a das 8h e o retry dela não duplicam.
 - **Erro:** se a task do Airflow parar em qualquer etapa (inclusive timeout), ela chama
