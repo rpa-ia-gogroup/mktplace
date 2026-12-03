@@ -51,6 +51,27 @@ def test_na_duvida_nao_executa(texto, duvida):
     assert p.acao is None and p.skus == () and duvida in p.duvida
 
 
+# a mesma lista confere `ehOrdemDeAnuncio` no app torre-slack-bot (GoDeploy): os dois lados têm que concordar
+@pytest.mark.parametrize("texto, conversa", [
+    (f"<@{BOT}> como está o 40159?", True),              # pergunta: quem responde é a IA do bot
+    (f"<@{BOT}> desligou o 40159 hoje", True),
+    (f"<@{BOT}> sobre o 40159", True),
+    (f"<@{BOT}> o 40159 precisa sair do ar", True),
+    (f"<@{BOT}> bom dia", True),
+    (f"<@{BOT}>", True),
+    (f"<@{BOT}> retirar 40159", False),
+    (f"oi <@{BOT}>, bom dia! Voltar `bb02075`", False),
+    (f"<@{BOT}> pode voltar o 40159?", False),
+    (f"<@{BOT}> tira a pausa do 40159", False),            # começa com verbo: é comigo, mesmo sem entender
+    (f"<@{BOT}> retira o 40159 hoje?", False),
+    (f"<@{BOT}> Desligue *10001* lescent", False),
+    (f"<@{BOT}> sobe o 40159", False),
+    (f"<@{BOT}> liberar MOVNUTRIREV", False),
+])
+def test_so_o_que_comeca_com_verbo_de_ordem_e_comigo(texto, conversa):
+    assert o.interpretar(texto).conversa is conversa
+
+
 class _Slack:
     """Canal de mentira: `mensagens` são as mensagens-mãe; respostas (de gente ou do bot) em `threads`."""
 
@@ -95,6 +116,8 @@ def test_le_o_canal_responde_o_novo_e_devolve_o_pendente():
         _msg("1796329000.000500", "", f"<@{BOT}> retirar 1", bot_id="B9"),            # outro bot
         _msg("1796329000.000600", DONO, f"<@{BOT}> entrou", subtype="channel_join"),
         _msg("1796329000.000700", DONO, f"<@{BOT}>"),                                 # só chamou o bot
+        _msg("1796329000.000800", NATH, f"<@{BOT}> como está o 40159?"),              # pergunta: é da IA do bot
+        _msg("1796329000.000900", FULANO, f"<@{BOT}> quanto vendeu hoje?"),           # idem, de quem quer que venha
     ])
     ordens = o.ler_ordens("t", "C1", {DONO, NATH}, AGORA, chamar=slack)
     assert ordens == [{"ts": "1796329000.000100", "thread": "1796329000.000100", "usuario": DONO,
