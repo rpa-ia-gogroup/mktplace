@@ -278,7 +278,7 @@ def disparar_anuncios_estoque(
     canal = settings.anuncios_estoque_canal_tiktok
     if canal:
         tiktok = torre_anuncios_estoque.recorte(relatorio, "tiktok")
-        msg_canal = torre_anuncios_estoque.montar(tiktok, contadores=False)
+        msg_canal = torre_anuncios_estoque.montar(tiktok)
         try:
             corpo["canal"] = postar_no_canal_sem_repetir(
                 token, canal, msg_canal.texto, torre_anuncios_estoque.chave(tiktok), blocos=msg_canal.blocos,

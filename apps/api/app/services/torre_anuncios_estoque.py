@@ -120,12 +120,9 @@ def montar_sem_relatorio(dia: date) -> sb.Mensagem:
 
 
 def recorte(r: Relatorio, canal: str) -> Relatorio:
-    """Só um canal de venda: linhas, ações e avisos (os que citam outro canal ficam de fora)."""
-    outros = tuple(f" {c}/" for c in CANAIS if c != canal)   # avisos de status: "... anúncios ml/barbours ..."
+    """Só um canal de venda: linhas e ações."""
     listas = ("desligar", "religar", "alertar", "variacao_baixa", "nao_tocou", "executado")
-    return r.model_copy(update={
-        **{nome: [x for x in getattr(r, nome) if x.canal == canal] for nome in listas},
-        "avisos": [a for a in r.avisos if not any(o in a for o in outros)]})
+    return r.model_copy(update={nome: [x for x in getattr(r, nome) if x.canal == canal] for nome in listas})
 
 
 def chave(r: Relatorio) -> str:
@@ -319,8 +316,9 @@ def _abertura(r: Relatorio) -> str:
     return f"*Fala{NOME}! :wave:*\nHoje{teste} eu {feito}{erro}{em_risco}"
 
 
-def montar(r: Relatorio, contadores: bool = True) -> sb.Mensagem:
-    """`contadores=False` no recorte de um canal: zerados/ok/sem venda são do dia inteiro, todos os canais."""
+def montar(r: Relatorio) -> sb.Mensagem:
+    """Sem rodapé (usuário, 03/12: "não mande isso"): os contadores (zerados, ok, sem venda) e os avisos
+    do Airflow (kits, curva, status não lido) não vão para o Slack. Ficam no histórico e no MCP."""
     blocos: list[dict] = [sb.secao(_abertura(r))]
     blocos += _feito(r)
     feitos = {(e.marca, e.canal, s) for e in r.executado for s in e.skus}
@@ -345,11 +343,6 @@ def montar(r: Relatorio, contadores: bool = True) -> sb.Mensagem:
     if r.nao_tocou:
         blocos.append(sb.divisor())
         blocos += _bloco(":raised_hand: Não mexi", r.nao_tocou, max_linhas=8)
-    rodape = [f":package: {_n(r.zerados)} zerados (só aviso) · :white_check_mark: {_n(r.ok)} ok · "
-              f"{_n(r.sem_base)} sem venda suficiente pra calcular"] if contadores else []
-    notas = rodape + [f":information_source: {a}" for a in r.avisos[:9]]
-    pe = [sb.divisor(), sb.nota(*notas)] if notas else []
-    blocos += pe
     em_tabela = tabela(r)
     ok = sum(1 for e in r.executado if e.resultado == "ok")
     resumo = (f"Fala{NOME}! Robô de anúncios {r.dia:%d/%m}: "
@@ -357,5 +350,4 @@ def montar(r: Relatorio, contadores: bool = True) -> sb.Mensagem:
                  else f"{ok} ação(ões) feitas, {len(r.alertar)} em risco"))
     # shortcut: os dois layouts convivem até a tabela rodar uns dias no Slack; depois, apagar `_bloco`/`_feito`
     reserva = sb.limitar(blocos)
-    return sb.Mensagem(texto=resumo, blocos=[blocos[0]] + em_tabela + pe if em_tabela else reserva,
-                       reserva=reserva)
+    return sb.Mensagem(texto=resumo, blocos=[blocos[0]] + em_tabela if em_tabela else reserva, reserva=reserva)
