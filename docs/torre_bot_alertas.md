@@ -171,10 +171,15 @@ pronto; a Torre só valida e monta a DM. Destinatários próprios em `ANUNCIOS_E
 
 **Histórico:** antes da DM, o POST grava o relatório inteiro em `audit.robo_anuncios_relatorio`
 (migration 053; um por dia+modo, o último envio vence; `simular=true` não grava; falha de banco só é
-logada e a DM sai igual). `GET /api/v1/robo-anuncios` (`desde`, `ate`, `canal`, `marca`, `modo`)
+logada e a DM sai igual). `GET /api/v1/robo-anuncios` (`desde`, `ate`, `canal`, `marca`, `modo`, `busca`)
 devolve contagens e linhas por dia, e o MCP da Torre expõe isso na tool `torre_robo_anuncios`
 (desligou/religou/alertou/não tocou, por dia, canal e marca). A fase 2 do robô manda também
 `religar` e `nao_tocou` (opcionais no schema); com elas a DM ganha a seção "Religou" e o contador de não tocados.
+**Consulta por produto:** o relatório também traz `demais` (opcional), os outros produtos do TikTok que
+o robô avaliou e não entraram em nenhuma lista (cobertura ok, zerado, sem base de venda). Não aparece na
+mensagem: existe para o agente responder por produto e questionar uma ordem com número ("por que tirar,
+se tem 1.139 em estoque e 17 dias de venda?"). `GET /api/v1/robo-anuncios?busca=40159` filtra todas as
+seções pelo SKU exato ou por parte do nome (vários separados por vírgula); na tool do MCP é `busca`.
 
 **Canal do projeto (03/12/2026):** o TikTok é o primeiro canal em que o robô age sozinho, então na
 fase inicial tudo dele vai também para o `#proj-ttk-liga-desliga` (id em `ANUNCIOS_ESTOQUE_CANAL_TIKTOK`,

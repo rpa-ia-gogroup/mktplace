@@ -12,14 +12,14 @@ const linha = (o: Record<string, unknown>) => ({
   motivo: "cobertura abaixo de 2 dias", anuncios: ["1731"], ...o,
 });
 
-const vazias = { desligar: [], religar: [], alertar: [], variacao_baixa: [], nao_tocou: [] };
+const vazias = { desligar: [], religar: [], alertar: [], variacao_baixa: [], nao_tocou: [], demais: [] };
 
 const RESP = {
   desde: "2026-11-30", ate: "2026-12-02", canal: null, marca: null, modo: null,
   dias: [
     {
       dia: "2026-12-01", modo: "simulacao", recebido_em: "2026-12-01 11:00:02",
-      contagens: { desligar: 2, religar: 0, alertar: 1, variacao_baixa: 0, nao_tocou: 1, zerados: 186, sem_base: 415, ok: 915 },
+      contagens: { desligar: 2, religar: 0, alertar: 1, variacao_baixa: 0, nao_tocou: 1, demais: 0, zerados: 186, sem_base: 415, ok: 915 },
       linhas: {
         ...vazias,
         desligar: [linha({}), linha({ sku: "KIT069", curva: "A", x: 305.4, cobertura: 5.4, motivo: "componente 20563 desligado no canal" })],
@@ -31,7 +31,7 @@ const RESP = {
     },
     {
       dia: "2026-12-02", modo: "real", recebido_em: "2026-12-02 11:00:01",
-      contagens: { desligar: 30, religar: 0, alertar: 0, variacao_baixa: 0, nao_tocou: 0, zerados: 1, sem_base: 2, ok: 3 },
+      contagens: { desligar: 30, religar: 0, alertar: 0, variacao_baixa: 0, nao_tocou: 0, demais: 0, zerados: 1, sem_base: 2, ok: 3 },
       linhas: { ...vazias, desligar: [linha({ sku: "S1" })] },
       cortadas: { desligar: 29 },
       avisos: [],
@@ -78,6 +78,31 @@ test("robo_anuncios: sem parametros nada vai alem do limite padrao 20 (datas fic
   assert.deepEqual(Object.fromEntries(calls[0].searchParams), { max_linhas: "20" });
 });
 
+test("robo_anuncios: busca vai para a API e o produto saudavel vem em `demais`, com nome", async () => {
+  const calls: URL[] = [];
+  const saudavel = linha({ sku: "40159", nome: "Kit Hidratação Completa", marca: "kokeshi", curva: "A", estoque: 1139, x: 68, cobertura: 16.75, motivo: "cobertura ok" });
+  const dia = { ...RESP.dias[0], contagens: { ...RESP.dias[0].contagens, desligar: 0, alertar: 0, nao_tocou: 0, demais: 1 }, linhas: { ...vazias, demais: [saudavel] } };
+  const env = await run({ ...RESP, dias: [dia] }, { busca: " 40159 ", canal: "tiktok" }, calls);
+  assert.deepEqual(Object.fromEntries(calls[0].searchParams), { canal: "tiktok", max_linhas: "20", busca: "40159" });
+  const [l] = env.data.dias[0].linhas.demais;
+  assert.deepEqual([l.sku, l.produto, l.estoque, l.venda_diaria_x, l.cobertura_dias, l.motivo], ["40159", "Kit Hidratação Completa", 1139, 68, 16.75, "cobertura ok"]);
+  assert.equal(env.data.dias[0].contagens.demais, 1);
+  assert.equal(env.meta.filters_applied.busca, "40159");
+  assert.ok(env.data.limitations.some((x: any) => x.topic === "robo_anuncios_demais" && /NAO entraram/.test(x.description)));
+  assert.match(roboAnunciosTool.config.description ?? "", /busca/);
+});
+
+test("robo_anuncios: API de antes da secao `demais` (janela de deploy) segue lida, com demais vazio", async () => {
+  const antigo = (d: any) => {
+    const { demais: _c, ...contagens } = d.contagens;
+    const { demais: _l, ...linhas } = d.linhas;
+    return { ...d, contagens, linhas };
+  };
+  const env = await run({ ...RESP, dias: RESP.dias.map(antigo) });
+  assert.deepEqual(env.data.dias.map((d: any) => [d.contagens.demais, d.linhas.demais.length]), [[0, 0], [0, 0]]);
+  assert.equal(env.data.dias[0].linhas.desligar[0].produto, null, "linha antiga sem nome: produto nulo, nunca inventado");
+});
+
 test("robo_anuncios: ausencia continua ausencia; dia sem relatorio e simulacao sao ditos", async () => {
   const env = await run(RESP);
   const n1 = env.data.dias[0].linhas.nao_tocou[0];
@@ -100,7 +125,7 @@ test("robo_anuncios: entrada estrita falha antes do GET", async () => {
   const calls: URL[] = [];
   for (const bad of [
     { canal: "site" }, { marca: "gocase" }, { modo: "outro" }, { desde: "02/12/2026" }, { ate: "2026-02-31" },
-    { limite: 0 }, { limite: 101 }, { limite: 1.5 }, { sku: "x" }, { marca: ["apice"] },
+    { limite: 0 }, { limite: 101 }, { limite: 1.5 }, { sku: "x" }, { marca: ["apice"] }, { busca: "x" }, { busca: "y".repeat(121) },
   ]) {
     await assert.rejects(() => run(RESP, bad as Record<string, unknown>, calls), `${JSON.stringify(bad)} deveria falhar`);
   }
@@ -121,7 +146,7 @@ test("robo_anuncios: contrato quebrado vira INVALID_UPSTREAM_RESPONSE", async ()
   }
 });
 
-test("robo_anuncios: o client so' aceita desde/ate/canal/marca/modo/max_linhas nesta rota", async () => {
+test("robo_anuncios: o client so' aceita desde/ate/canal/marca/modo/max_linhas/busca nesta rota", async () => {
   const calls: URL[] = [];
   const fetchImpl = (async (i: RequestInfo | URL) => (calls.push(new URL(i.toString())), new Response("{}"))) as unknown as typeof fetch;
   const client = new TorreClient({ baseUrl: "https://mktplace-api-6wif.onrender.com", fetchImpl });
