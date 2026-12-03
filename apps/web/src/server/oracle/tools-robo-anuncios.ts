@@ -39,7 +39,7 @@ export const ROBO_ONDE_AGE: Limitation = {
   topic: "robo_anuncios_onde_age",
   scope: "Robo de anuncios — onde ele age de verdade",
   description:
-    "So' o TikTok executa (modo lista ou real): no TikTok nao ha Full, entao desligar o anuncio so' tira o estoque proprio de venda; desligar = desativar o produto inteiro (todas as variacoes), religar = ativar (pode passar por revisao do TikTok). Shopee e ML ficam so' no plano: la' o anuncio do Full e' o MESMO do estoque proprio e pausar derruba o Full junto (testado em 02/12/2026); a alternativa estudada e' zerar so' o estoque proprio do anuncio, e o caminho pelo Bling espera liberacao de escopo da API. Teto de 10 acoes por dia; com o estoque do Bling atrasado (>36h) nada e' executado.",
+    "So' o TikTok executa (modo lista ou real): no TikTok nao ha Full, entao desligar o anuncio so' tira o estoque proprio de venda; desligar = desativar o produto inteiro (todas as variacoes), religar = ativar (pode passar por revisao do TikTok). Shopee e ML ficam so' no plano: la' o anuncio do Full e' o MESMO do estoque proprio e pausar derruba o Full junto (testado em 02/12/2026); a alternativa estudada e' zerar so' o estoque proprio do anuncio, e o caminho pelo Bling espera liberacao de escopo da API. Nao ha limite de acoes por dia; com o estoque do Bling atrasado (>36h) ou sem a curva ABC nada e' executado.",
 };
 
 export const ROBO_SEM_RELATORIO: Limitation = {
