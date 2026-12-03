@@ -225,6 +225,11 @@ Pinheiro e Pedro Lucas Amorim), executa no TikTok e responde na thread.
   "desligou" e "tirou" não executam. Pergunta também não (`@Torre retira o 40159?`), a não ser o
   pedido educado (`@Torre pode retirar o 40159?`). Mensagem de bot ou de aplicativo não é lida.
   Vale a ordem escrita no canal, numa thread (mesmo com "enviar também ao canal") ou com anexo.
+- **Ordem ou pergunta:** o mesmo `@Torre` atende os dois. Se a mensagem começa com verbo de ordem
+  (depois da menção e de palavras como "oi", "bom dia", "pode"), quem responde é este fluxo, em até
+  5 min. Se não começa, é pergunta: quem responde, na hora, é a IA do bot (app `torre-slack-bot` no
+  GoDeploy), e este fluxo fica quieto. Os dois lados usam a mesma regra: `_VERBOS` e `_CORTESIA` em
+  `torre_anuncios_ordens.py` e `ehOrdemDeAnuncio` em `src/index.ts` do app. Mudou um, mude o outro.
 - **Como funciona:** não há evento do Slack nem segredo novo. O DAG `marketplace_estoque_anuncios_ordens`
   (Airflow, a cada 5 min) chama `POST /api/v1/alertas/anuncios-estoque/ordens`: a Torre lê as últimas
   6 h do canal, responde "Recebi" (ou a recusa) na thread e devolve as ordens pendentes. O DAG age e

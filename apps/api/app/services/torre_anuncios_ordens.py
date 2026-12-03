@@ -14,6 +14,10 @@ metadata), não uma releitura do texto: editar a mensagem depois não muda o que
 Gramática estreita de propósito (mexe em anúncio de verdade): depois da menção vem o verbo e só
 códigos de SKU, marca e palavras de ligação. Qualquer outra palavra = não entendi, e o bot ensina
 o formato. "tira a pausa do 40159" não pode virar "retirar".
+
+Menção que não começa com verbo de ordem não é comigo: é pergunta para a IA do bot (app
+`torre-slack-bot` no GoDeploy), que responde na hora. Lá, `ehOrdemDeAnuncio` (src/index.ts) espelha
+`_VERBOS` e `_CORTESIA` daqui para a IA ficar quieta quando é ordem: mudou um lado, mude o outro.
 """
 from __future__ import annotations
 
@@ -64,6 +68,7 @@ class Pedido:
     skus: tuple[str, ...] = ()
     marca: Optional[str] = None
     duvida: str = ""   # por que não entendi (vai na resposta)
+    conversa: bool = False   # não começa com verbo de ordem: é pergunta para a IA do bot, eu fico quieto
 
 
 def _sem_acento(s: str) -> str:
@@ -71,7 +76,8 @@ def _sem_acento(s: str) -> str:
 
 
 def interpretar(texto: str) -> Pedido:
-    """Texto da mensagem do Slack -> pedido. Sem verbo no começo, com palavra estranha ou sem SKU: dúvida."""
+    """Texto da mensagem do Slack -> pedido. Sem verbo no começo: conversa (não é comigo). Com verbo,
+    mas com palavra estranha ou sem SKU: dúvida."""
     limpo = re.sub(r"<[^>]*>", " ", texto or "").replace("*", " ").replace("`", " ")
     palavras = [p.strip("?!.,;:()\"'") for p in re.split(r"[\s,]+", limpo)]
     palavras = [p for p in palavras if p]
@@ -80,11 +86,11 @@ def interpretar(texto: str) -> Pedido:
         pediu |= c in _PEDIDO
         palavras.pop(0)
     if not palavras:
-        return Pedido(duvida="não veio nenhum pedido depois da menção")
+        return Pedido(duvida="não veio nenhum pedido depois da menção", conversa=True)
     verbo = _sem_acento(palavras[0]).lower()
     acoes = [a for a, r in _VERBOS.items() if r.fullmatch(verbo)]
     if len(acoes) != 1:
-        return Pedido(duvida=f"não conheço a ordem “{palavras[0]}”")
+        return Pedido(duvida=f"não conheço a ordem “{palavras[0]}”", conversa=True)
     if "?" in limpo and not pediu:
         return Pedido(duvida="isso parece pergunta, e pergunta eu não executo (ordem vai sem interrogação)")
     skus: list[str] = []
@@ -175,17 +181,17 @@ def ler_ordens(token: str, canal: str, autorizados: set[str], agora: float,
             if (float(m.get("ts") or 0) < corte or m.get("subtype") not in _DE_GENTE or m.get("bot_id")
                     or not re.search(rf"<@{re.escape(bot)}[|>]", texto)):   # <@U1> ou <@U1|Torre>
                 continue
-            if not re.sub(r"<[^>]*>", "", texto).strip():   # só a menção (ex.: quem chamou o bot para o canal)
-                continue
             ts, quem = m["ts"], m.get("user") or ""
             resposta = estados.get(ts)
             if resposta is None:
+                p = interpretar(texto)
+                if p.conversa:   # só a menção ou pergunta: quem responde é a IA do bot, de quem quer que venha
+                    continue
                 if quem not in autorizados:
                     # sem citar os autorizados: marcar três pessoas a cada tentativa de outra seria ruído
                     _responder(chamar, token, canal, mae["ts"], f":no_entry: <@{quem}>, não executei: por aqui só "
                                "recebo ordem de quem está autorizado no projeto.", {"estado": RECUSADA, "ordem": ts})
                     continue
-                p = interpretar(texto)
                 if not p.acao:
                     _responder(chamar, token, canal, mae["ts"], ajuda(p.duvida), {"estado": RECUSADA, "ordem": ts})
                     continue
