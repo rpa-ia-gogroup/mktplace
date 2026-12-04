@@ -277,3 +277,29 @@ def test_ler_saude_le_os_tres_canais_e_separa_sem_fonte():
     assert leitura.em_ordem == [("kokeshi", "mercadolivre")]
     assert [s.marca for s in leitura.sinais] == ["rituaria"]
     assert (leitura.indisponiveis, leitura.sem_fonte) == (["Shopee"], ["TikTok Shop"])
+
+
+# PONTOS-PENALIDADE (Nath, 04/12): avisar quando os pontos do trimestre SOBEM; acima de 3 a Shopee pune.
+def _shopee_pontos(pontos, antes):
+    return _conta(marca="kokeshi", nivel="Bom", tom="bom", pontos_antes=antes, destaques=[
+        Destaque(rotulo="Pontos de penalidade no trimestre", valor=str(pontos), tom="atencao"),
+        Destaque(rotulo="Punições em andamento", valor="0", tom="bom"),
+    ])
+
+
+def test_pontos_que_subiram_viram_critico_uma_vez_por_dia():
+    s = {x.codigo: x for x in ta.sinais_da_conta(_shopee_pontos(2, 1), "shopee")}
+    assert s["pontos_subiram"].nivel == ta.CRITICO
+    assert s["pontos_subiram"].texto == "KOKESHI na Shopee: pontos de penalidade no trimestre subiram de 1 para 2."
+    assert s["pontos_subiram"].chave == "saude:shopee:kokeshi:pontos_subiram:2026-11-04"
+    assert s["pontos"].nivel == ta.ATENCAO   # o report diario segue mostrando
+
+
+def test_pontos_acima_de_3_avisam_da_punicao():
+    s = {x.codigo: x for x in ta.sinais_da_conta(_shopee_pontos(4, 3), "shopee")}
+    assert s["pontos_subiram"].texto.endswith("subiram de 3 para 4: acima de 3 a Shopee aplica punição.")
+
+
+def test_pontos_iguais_caindo_ou_sem_foto_anterior_nao_avisam():
+    for pontos, antes in ((2, 2), (0, 3), (2, None)):
+        assert "pontos_subiram" not in {x.codigo for x in ta.sinais_da_conta(_shopee_pontos(pontos, antes), "shopee")}

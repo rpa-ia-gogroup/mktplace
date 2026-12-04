@@ -387,3 +387,10 @@ def test_kokeshi_sai_do_data_mart_quando_o_bot_esta_fora_da_lista():
     k = resp.contas[0]
     assert k.marca == "kokeshi" and svc.AVISO_EXPORT not in k.avisos
     assert [n for n, _ in torre.chamadas if n != "existe"] == []
+
+
+def test_shopee_leva_os_pontos_da_foto_anterior():
+    linha = dict(_shopee()[0], penalty_points=2, penalty_points_antes=1)
+    assert svc.conta_shopee(linha, [], date(2026, 11, 4)).pontos_antes == 1
+    assert svc.conta_shopee(_shopee()[0], [], date(2026, 11, 4)).pontos_antes is None
+    assert "LAG(penalty_points)" in svc.SQL_SHOPEE and "LAG(penalty_points)" in svc.SQL_SHOPEE_EXPORT
