@@ -563,3 +563,18 @@ def cartao(p: Proposta) -> sb.Mensagem:
         {"type": "button", "action_id": "ordem_cancelar", "text": {"type": "plain_text", "text": nao}, "value": ordem},
     ]}]
     return sb.Mensagem(texto=f"{_ACAO_CARTAO[p.acao]}: {', '.join(p.skus)} ({marca}). De acordo?", blocos=blocos)
+
+
+def para_todos(m: Optional[sb.Mensagem]) -> Optional[sb.Mensagem]:
+    """Mensagem do canal sobre ligar e desligar avisa o canal inteiro (usuário, 04/12: "toda mensagem sobre
+    ligar e desligar produtos a Torre deve marcar o canal inteiro, para dar visibilidade"). Vai no texto da
+    notificação e no 1º bloco; os cartões, logo abaixo, não repetem (seriam 20+ avisos por rodada)."""
+    if m is None:
+        return None
+
+    def marca(blocos: list[dict]) -> list[dict]:
+        if not blocos or blocos[0].get("type") != "section":
+            return [sb.secao("<!channel>")] + list(blocos)
+        b = dict(blocos[0], text=dict(blocos[0]["text"], text="<!channel> " + blocos[0]["text"]["text"]))
+        return [b] + list(blocos[1:])
+    return sb.Mensagem(texto="<!channel> " + m.texto, blocos=marca(m.blocos), reserva=marca(m.reserva) if m.reserva else [])
