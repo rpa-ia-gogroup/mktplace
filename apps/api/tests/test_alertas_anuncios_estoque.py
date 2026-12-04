@@ -412,6 +412,9 @@ def test_aprovacao_manda_a_mensagem_e_um_cartao_por_proposta_do_tiktok(ambiente,
     (msg, _), = postar.chamadas
     (c1, k1), (c2, k2) = cartao.chamadas
     assert msg[3] == "anuncios-estoque:2026-12-02:aprovacao"   # a mensagem vem antes dos cartões
+    # usuário, 04/12: no canal, a mensagem de ligar/desligar marca o canal inteiro; DM e cartões não
+    assert msg[2].startswith("<!channel> ") and _["blocos"][0]["text"]["text"].startswith("<!channel> *Fala")
+    assert "<!channel>" not in abertura and "<!channel>" not in json.dumps(k1["blocos"])
     assert c1[3] == "anuncios-proposta:2026-12-02:desligar:apice:tiktok:20625"
     assert c2[3] == "anuncios-proposta:2026-12-02:religar:barbours:tiktok:BB02075"
     secao, botoes = k1["blocos"]

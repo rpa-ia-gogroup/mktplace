@@ -285,7 +285,7 @@ def disparar_anuncios_estoque(
         falhas.append(str(exc))
     canal = settings.anuncios_estoque_canal_tiktok
     tiktok = torre_anuncios_estoque.recorte(relatorio, "tiktok") if canal else None
-    msg_canal = tiktok and torre_anuncios_estoque.mensagem(tiktok)
+    msg_canal = tiktok and torre_anuncios_estoque.para_todos(torre_anuncios_estoque.mensagem(tiktok))
     if msg_canal:
         try:
             corpo["canal"] = postar_no_canal_sem_repetir(
