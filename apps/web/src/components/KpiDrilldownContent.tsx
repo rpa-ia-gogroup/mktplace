@@ -1,14 +1,16 @@
 "use client";
 
-import { ArrowDownRight, ArrowUpRight } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, Download } from "lucide-react";
 import type { BrandRow, OverviewData } from "@/lib/api-client";
 import type { Marketplace } from "@/lib/mock-data";
 import { isMarketplaceSelected } from "@/lib/marketplace-filter";
 import {
   KPI_META,
   avgTicketBrandBreakdown,
+  csvDoDetalhe,
   gmvBrandBreakdown,
   gmvChannelBreakdown,
+  nomeDoCsvDoDetalhe,
   ordersBrandBreakdown,
   type KpiKind,
 } from "@/lib/kpi-drilldown";
@@ -149,6 +151,18 @@ export default function KpiDrilldownContent({
             refreshedAt={refreshedAt}
           />
           {explicacao && <InfoDica texto={explicacao} />}
+          {brands.length > 0 && (
+            <button
+              type="button"
+              data-testid="kpi-detalhe-csv"
+              title="Baixa receita, pedidos, ticket e Ads por marca para abrir no Excel"
+              onClick={() => baixarCsv(csvDoDetalhe(brands), nomeDoCsvDoDetalhe(kind, periodLabel))}
+              className="-my-3 ml-auto inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-accent-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              <Download aria-hidden="true" className="h-3.5 w-3.5" />
+              Baixar planilha
+            </button>
+          )}
         </div>
       </div>
 
@@ -164,6 +178,22 @@ export default function KpiDrilldownContent({
       <DrilldownCta href={buildHref(meta.nextHref)}>{kind === "roas" ? meta.nextLabel : `${meta.nextLabel} →`}</DrilldownCta>
     </div>
   );
+}
+
+/** Baixa o CSV no navegador (Blob + link sintetico, URL sempre revogada). */
+function baixarCsv(conteudo: string, nome: string): void {
+  let url: string | null = null;
+  try {
+    url = URL.createObjectURL(new Blob([conteudo], { type: "text/csv;charset=utf-8;" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = nome;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  } finally {
+    if (url) URL.revokeObjectURL(url);
+  }
 }
 
 /**
