@@ -175,6 +175,9 @@ def test_executado_vem_no_get_filtrado_por_canal(sessao):
     hist.gravar(sessao, _rel(date(2026, 12, 3), "lista", executado=ex))
     (d,) = _get(desde="2026-12-03", ate="2026-12-03", canal="tiktok", modo="lista").json()["dias"]
     assert d["modo"] == "lista" and [e["anuncio"] for e in d["executado"]] == ["99"]
+    # com busca, só o que foi feito com aquele produto (o agente pergunta de um produto por vez)
+    dia = lambda busca: _get(desde="2026-12-03", ate="2026-12-03", busca=busca).json()["dias"][0]["executado"]  # noqa: E731
+    assert [e["anuncio"] for e in dia("s1")] == ["77"] and dia("40159") == []
 
 
 def test_entrada_invalida_422(sessao):

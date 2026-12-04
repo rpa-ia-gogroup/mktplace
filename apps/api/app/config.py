@@ -302,7 +302,8 @@ class Settings(BaseSettings):
     #: erros do robô. O bot Torre precisa ser membro. Vazio = só as DMs.
     anuncios_estoque_canal_tiktok: str = "C0CPD2S62MA"
     #: Quem pode dar ordem ao robô nesse canal (ids do Slack, separados por vírgula): João Gabriel,
-    #: Nathalia Pinheiro e Pedro Lucas Amorim (usuário, 03/12). Vazio = ninguém.
+    #: Nathalia Pinheiro e Pedro Lucas Amorim (usuário, 03/12). Vazio = ninguém. O agente tem um espelho
+    #: desta lista (`AUTORIZADOS_ORDEM`, app torre-slack-bot): mudou aqui, mude lá, ou ele recusa o clique.
     anuncios_estoque_ordens_autorizados: str = "U0C4YRF3EFR,U0CAQP16HAT,U0CAQP3QWT1"
 
     # ------------------------------------------------------------------

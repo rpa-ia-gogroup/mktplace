@@ -219,36 +219,39 @@ padrão no `config.py`; o bot Torre precisa ser membro do canal):
 
 Pedido do usuário: o bot também recebe ordem no `#proj-ttk-liga-desliga`, de quem está autorizado
 (`ANUNCIOS_ESTOQUE_ORDENS_AUTORIZADOS`, ids do Slack; padrão no `config.py`: João Gabriel, Nathalia
-Pinheiro e Pedro Lucas Amorim), executa no TikTok e responde na thread.
+Pinheiro e Pedro Lucas Amorim), executa no TikTok e responde na thread. E tem que ser inteligente
+(usuário, 03/12): entender o estoque e a venda do produto e questionar a ordem antes de agir.
 
-| Ordem | O que faz |
+| Pedido | O que faz |
 |---|---|
 | `@Torre retirar 40159` | tira do ar no TikTok e deixa fora até alguém mandar voltar |
 | `@Torre voltar 40159` | volta ao ar; o robô das 8h não desliga de novo sozinho |
 | `@Torre liberar 40159` | devolve o produto ao robô, que volta a decidir pelo estoque |
 
-- **Formato estreito de propósito:** depois da menção vem o verbo (aceita sinônimos: tirar, desligar,
-  pausar, religar, ligar, ativar, destravar...) e só códigos de SKU (até 10), marca e palavras de
-  ligação. Qualquer outra palavra = "não entendi" e o bot ensina o formato, sem executar. Código só
-  de letras vai em maiúsculas. Código que existe em mais de uma marca pede a marca.
-- **Ordem, não conversa:** o verbo vale no infinitivo ou no imperativo (`retirar`, `retira`, `retire`);
-  "desligou" e "tirou" não executam. Pergunta também não (`@Torre retira o 40159?`), a não ser o
-  pedido educado (`@Torre pode retirar o 40159?`). Mensagem de bot ou de aplicativo não é lida.
-  Vale a ordem escrita no canal, numa thread (mesmo com "enviar também ao canal") ou com anexo.
-- **Ordem ou pergunta:** o mesmo `@Torre` atende os dois. Se a mensagem começa com verbo de ordem
-  (depois da menção e de palavras como "oi", "bom dia", "pode"), quem responde é este fluxo, em até
-  5 min. Se não começa, é pergunta: quem responde, na hora, é a IA do bot (app `torre-slack-bot` no
-  GoDeploy), e este fluxo fica quieto. Os dois lados usam a mesma regra: `_VERBOS` e `_CORTESIA` em
-  `torre_anuncios_ordens.py` e `ehOrdemDeAnuncio` em `src/index.ts` do app. Mudou um, mude o outro.
-- **Como funciona:** não há evento do Slack nem segredo novo. O DAG `marketplace_estoque_anuncios_ordens`
-  (Airflow, a cada 5 min) chama `POST /api/v1/alertas/anuncios-estoque/ordens`: a Torre lê as últimas
-  6 h do canal, responde "Recebi" (ou a recusa) na thread e devolve as ordens pendentes. O DAG age e
-  chama `POST .../ordens/resultado`, que vira a resposta final na thread; se mexeu em anúncio, a
-  resposta vai também para o canal. Tempo até o "Recebi": até 5 min.
+- **Quem conversa é o agente** (app `torre-slack-bot` no GoDeploy), na hora e em linguagem livre
+  ("tira o 40159 do ar", "pode voltar o kit de hidratação?"). Antes de responder ele consulta o robô
+  (`torre_robo_anuncios` com `busca`): estoque, venda por dia, dias de cobertura e o que o robô faria
+  com o produto hoje. Se o pedido não bate com os dados (tirar do ar um produto com 17 dias de
+  estoque, voltar um zerado), diz isso com os números e pergunta o motivo. Se falta algo (código,
+  marca), pergunta. Marketplace ele não pergunta: só o TikTok executa, e ele explica por quê.
+- **Só o clique vale:** a resposta do agente termina com um cartão ("Tirar do ar no TikTok: `40159`")
+  e os botões Confirmar e Cancelar. Texto no canal nunca executa nada. Quem clica responde pela
+  ordem e precisa estar na lista de autorizados: quem não está é avisado na hora pelo agente (só a
+  pessoa vê, e o cartão segue valendo), e a Torre confere de novo antes de executar. O cartão vale
+  por 6 horas; depois disso é pedir de novo, para a análise sair com os números de agora.
+- **Como funciona:** o clique vira uma resposta do bot na thread ("Recebi..."), com a ordem na
+  `metadata` (`torre_ordem_anuncio`, estado `recebida`: `ordem` = ts do cartão, `usuario`, `acao`,
+  `skus`, `marca`). O DAG `marketplace_estoque_anuncios_ordens` (Airflow, a cada 5 min) chama
+  `POST /api/v1/alertas/anuncios-estoque/ordens`: a Torre lê as threads com resposta nas últimas 6 h,
+  confere cada confirmação (escrita pelo próprio bot, bem formada, de alguém autorizado) e devolve as
+  pendentes. O DAG age e chama `POST .../ordens/resultado`, que vira a resposta final na thread; se
+  mexeu em anúncio, a resposta vai também para o canal. Sem evento do Slack nem segredo novo na API.
+  Tempo entre o clique e o resultado: até 5 min.
 - **Onde pedir:** mensagem solta no canal ou resposta dentro de uma thread (por exemplo, respondendo ao
-  relatório do dia). A resposta do bot fica sempre na mesma thread.
-- **Estado:** fica na `metadata` das respostas do bot na thread (`torre_ordem_anuncio`: recebida,
-  feita, recusada). Vale a ordem confirmada no "Recebi"; editar a mensagem depois não muda nada.
+  relatório do dia). As respostas ficam sempre na mesma thread.
+- **Estado:** fica na `metadata` das respostas do bot na thread (recebida, feita, recusada). Dois
+  cliques no mesmo cartão são uma ordem só. Metadata em mensagem que não foi escrita pelo bot é
+  ignorada (ninguém forja uma confirmação com um token próprio).
 - **A ordem manda sobre a regra:** o anúncio mexido por ordem fica travado (Variable
   `ROBO_ANUNCIOS_TRAVAS` no Airflow) e o robô das 8h não toca nele até mandarem liberar. Os travados
   vão todo dia nos avisos do relatório (histórico e MCP) e na mensagem do Slack, logo abaixo da
