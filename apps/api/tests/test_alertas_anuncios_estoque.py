@@ -414,7 +414,7 @@ def test_aprovacao_manda_a_mensagem_e_um_cartao_por_proposta_do_tiktok(ambiente,
     assert c2[3] == "anuncios-proposta:2026-12-02:religar:barbours:tiktok:BB02075"
     secao, botoes = k1["blocos"]
     assert secao["text"]["text"].startswith("*Vou tirar do ar no TikTok · Ápice. De acordo?*")
-    assert "`20625` Esfoliante Melancia 300g" in secao["text"]["text"] and "acaba em 0,6 dia" in secao["text"]["text"]
+    assert "`20625` Esfoliante Melancia 300g" in secao["text"]["text"] and "dura só *0,6 dia*" in secao["text"]["text"]
     sim, nao = botoes["elements"]
     assert (sim["action_id"], nao["action_id"]) == ("ordem_confirmar", "ordem_cancelar")
     assert sim["text"]["text"] == "De acordo" and nao["text"]["text"] == "Manter no ar"
@@ -443,10 +443,29 @@ def test_aprovacao_na_rodada_da_hora_avisa_que_os_novos_tem_cartao():
     assert "hoje não tenho nada para desligar nem religar" in tae.mensagem(vazio).blocos[0]["text"]["text"]
 
 
-def test_cartao_mostra_os_dias_da_saida_somada_como_a_tabela():
-    """04/12 9h: o cartão do 40160 dizia "acaba em 5,0 dias" e a tabela "2,0 dias" (a soma, que decide)."""
-    kit = dict(PROPOSTA, skus=["40160"], cobertura=4.94,
-               motivo="saída somada do 20019 (avulso e kits) só cobre 2,0 dia(s): sai quem mais vende")
+def test_cartao_diz_o_porque_numa_frase_e_mostra_a_conta():
+    """Usuário, 04/12: "diga vou desligar o produto X porque o seu componente Y dura só 2 dias nesse ritmo de
+    vendas" (o 40160 dizia estoque 2.639, vende 534/dia, e ninguém entendia por que saía)."""
+    motivo = "saída somada do 20019 (avulso e kits) só cobre 2,0 dia(s): sai quem mais vende"
+    kit = dict(PROPOSTA, marca="kokeshi", skus=["40160"], nome="Kit Skincare", curva="A", estoque=2639, x=534,
+               cobertura=4.94, motivo=motivo,
+               base={"sku": "20019", "nome": "Hidratante Facial", "estoque": 2639, "saida": 1319.5})
     texto = tae.cartao(tae.Proposta.model_validate(kit)).blocos[0]["text"]["text"]
-    assert "acaba em 2,0 dias" in texto and "5,0" not in texto
-    assert "acaba em 0,6 dia" in tae.cartao(tae.Proposta.model_validate(PROPOSTA)).blocos[0]["text"]["text"]
+    assert texto.splitlines()[:3] == [
+        "*Vou tirar do ar no TikTok · Kokeshi. De acordo?*", "`40160` Kit Skincare · curva A",
+        "Porque o seu componente `20019` Hidratante Facial dura só *2,0 dias* nesse ritmo de vendas "
+        "(ele também sai avulso e em outros kits)."]
+    assert "estoque do `20019`: *2.639*" in texto and "saem *~1.320/dia* dele" in texto
+    assert "este kit sozinho leva *~534/dia*" in texto and "4,9" not in texto and "5,0" not in texto
+    # sem `base` (Airflow antigo), a frase sai do motivo
+    sem_base = tae.cartao(tae.Proposta.model_validate(dict(kit, base=None))).blocos[0]["text"]["text"]
+    assert "componente `20019` dura só *2,0 dias*" in sem_base
+    # o avulso que mais gasta o próprio estoque
+    avulso = dict(kit, skus=["20019"], base=dict(kit["base"]))
+    assert "Porque o estoque dele dura só *2,0 dias*" in tae.cartao(tae.Proposta.model_validate(avulso)).blocos[0]["text"]["text"]
+    # cobertura simples: a régua da curva
+    simples = tae.cartao(tae.Proposta.model_validate(PROPOSTA)).blocos[0]["text"]["text"]
+    assert "Porque o estoque dura só *0,6 dia* nesse ritmo de vendas (tiro do ar abaixo de 3 dias na curva C)." in simples
+    religa = tae.cartao(tae.Proposta.model_validate(dict(PROPOSTA, acao="religar", estoque=500, x=10, cobertura=50,
+                                                         motivo="cobertura ok"))).blocos[0]["text"]["text"]
+    assert "Porque o estoque voltou: dá para *50,0 dias* nesse ritmo de vendas." in religa
