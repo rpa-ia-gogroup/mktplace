@@ -75,6 +75,14 @@ class Execucao(BaseModel):
     skus: list[str] = Field(default_factory=list, max_length=20)
 
 
+class BaseSomada(BaseModel):
+    """O estoque dividido que derrubou o produto (saída somada): o cartão explica a conta com ele."""
+    sku: str = Field(max_length=40)
+    nome: Optional[str] = Field(default=None, max_length=120)
+    estoque: float = Field(ge=0)
+    saida: float = Field(gt=0)   # un/dia de quem segue no ar, somando avulso e kits
+
+
 class Proposta(BaseModel):
     """Ação que o robô quer fazer e espera o ok de alguém no canal (modo aprovação)."""
     acao: Literal["desligar", "religar"]
@@ -88,6 +96,7 @@ class Proposta(BaseModel):
     cobertura: Optional[float] = None
     motivo: str = Field(default="", max_length=200)
     anuncios: list[str] = Field(default_factory=list, max_length=20)
+    base: Optional[BaseSomada] = None
 
 
 class Novidades(BaseModel):
@@ -495,21 +504,57 @@ def chave_proposta(dia: date, p: Proposta) -> str:
     return f"anuncios-proposta:{dia.isoformat()}:{p.acao}:{p.marca}:{p.canal}:{','.join(sorted(p.skus))}"
 
 
+_REGUA = re.compile(r"abaixo de (\d+(?:[.,]\d+)?) dias")
+
+
+def _vende(x: Optional[float]) -> str:
+    return f"~{_n(x, 1 if x < 10 else 0)}/dia" if x else "–"
+
+
+def _por_que(p: Proposta) -> list[str]:
+    """O porquê do cartão numa frase e a conta logo abaixo (usuário, 04/12: "diga vou desligar o produto X
+    porque o seu componente Y dura só 2 dias nesse ritmo de vendas": 2.639 de estoque e 534/dia, sozinhos,
+    não explicam um kit que acaba em 2 dias)."""
+    if p.acao == "religar":
+        dura = f"dá para *{_dias(p.cobertura)}*" if p.cobertura is not None else "cobre a venda de novo"
+        return [f"Porque o estoque voltou: {dura} nesse ritmo de vendas.",
+                f"> :package: estoque: *{_n(p.estoque)}*", f"> :shopping_trolley: vende *{_vende(p.x)}*"]
+    somada, b = _SOMADA.search(p.motivo), p.base
+    comp = b.sku if b else somada.group(1) if somada else None
+    if comp and comp.upper() not in {s.upper() for s in p.skus}:   # kit que divide o estoque de um componente
+        nome = f" {b.nome}" if b and b.nome else ""
+        linhas = [f"Porque o seu componente {_cod(comp)}{nome} dura só *{_dias(_acaba_em(p))}* nesse ritmo de "
+                  "vendas (ele também sai avulso e em outros kits)."]
+        if b:
+            linhas += [f"> :package: estoque do {_cod(comp)}: *{_n(b.estoque)}*",
+                       f"> :shopping_trolley: saem *{_vende(b.saida)}* dele, somando avulso e kits",
+                       f"> :point_right: este kit sozinho leva *{_vende(p.x)}*: é o que mais gasta, e sem ele o "
+                       f"{_cod(comp)} dura mais para os outros"]
+        return linhas
+    if comp:   # o avulso é quem mais gasta o próprio estoque
+        linhas = [f"Porque o estoque dele dura só *{_dias(_acaba_em(p))}* nesse ritmo de vendas, somando o "
+                  "avulso e os kits que levam ele."]
+        if b:
+            linhas += [f"> :package: estoque: *{_n(b.estoque)}*",
+                       f"> :shopping_trolley: saem *{_vende(b.saida)}*, somando avulso e kits",
+                       f"> :point_right: o avulso sozinho leva *{_vende(p.x)}*: é o que mais gasta"]
+        return linhas
+    if p.cobertura is None:
+        return [f"_{p.motivo[:200]}_"] if p.motivo else []
+    regua = _REGUA.search(p.motivo)
+    tiro = (f" (tiro do ar abaixo de {regua.group(1)} dias" + (f" na curva {p.curva}" if p.curva else "") + ")"
+            if regua else "")
+    return [f"Porque o estoque dura só *{_dias(p.cobertura)}* nesse ritmo de vendas{tiro}.",
+            f"> :package: estoque: *{_n(p.estoque)}*", f"> :shopping_trolley: vende *{_vende(p.x)}*"]
+
+
 def cartao(p: Proposta) -> sb.Mensagem:
     """O pedido de ok. Os botões são os do cartão de ordem do agente (mesmo `action_id` e valor = a ordem):
     quem trata o clique é o bot, que confere o autorizado, responde "Recebi" na thread e fecha o cartão."""
     marca = MARCAS.get(p.marca, p.marca)
-    produto = " · ".join(_cod(s) for s in p.skus) + (f" {p.nome}" if p.nome else "")
-    numeros = [f"estoque {_n(p.estoque)}"] if p.estoque is not None else []
-    if p.x:
-        numeros.append(f"vende ~{_n(p.x, 1 if p.x < 10 else 0)}/dia")
-    if _acaba_em(p) is not None:   # o mesmo número da tabela: na saída somada, o da soma
-        numeros.append(f"acaba em {_dias(_acaba_em(p))}")
-    if p.curva:
-        numeros.append(f"curva {p.curva}")
-    porque = f"\n_{p.motivo[:200]}_" if p.motivo else ""
-    md = (f"*{_ACAO_CARTAO[p.acao]} · {marca}. De acordo?*\n{produto}"
-          + (f"\n{' · '.join(numeros)}" if numeros else "") + porque)
+    produto = (" · ".join(_cod(s) for s in p.skus) + (f" {p.nome}" if p.nome else "")
+               + (f" · curva {p.curva}" if p.curva else ""))
+    md = f"*{_ACAO_CARTAO[p.acao]} · {marca}. De acordo?*\n{produto}\n" + "\n".join(_por_que(p))
     ordem = json.dumps({"acao": p.acao, "skus": [s.upper() for s in p.skus], "marca": p.marca})
     nao = "Manter no ar" if p.acao == "desligar" else "Deixar fora"
     blocos = [sb.secao(md), {"type": "actions", "elements": [
