@@ -8,6 +8,11 @@ version = "0.1.0"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.111",
+    # Teto por CAUSA MEDIDA (04/12/2026): o FastAPI 0.165.1 chama
+    # `opentelemetry._logs.get_logger(...)` com a assinatura antiga; o
+    # opentelemetry-api 1.46.0 mudou e toda requisicao (ate' /health) dava 500.
+    # O deploy no ar usa 1.45.3. O Render ignora o uv.lock.
+    "opentelemetry-api<1.46",
     "uvicorn[standard]>=0.29",
     # Teto em 2.1 por CAUSA MEDIDA, nao por precaucao (INCIDENTE-API-DB-4C).
     #
