@@ -246,6 +246,8 @@ def disparar_anuncios_estoque(
     por chave; DM e canal são independentes: se um falhar o outro sai, e a rota responde 502.
     Rodada de hora em hora (`novidades`): só o que mudou; sem mudança (no todo ou só no TikTok), não
     sai mensagem, mas o histórico grava o relatório inteiro do mesmo jeito.
+    Modo aprovação: depois da mensagem, um cartão no canal para cada proposta do TikTok (uma vez por
+    dia e produto); o clique é do bot, e a resposta conta quantos cartões saíram (`cartoes`).
     """
     if not settings.alerta_webhook_secret.get_secret_value():
         raise HTTPException(503, "Alerta nao configurado.")
@@ -259,8 +261,10 @@ def disparar_anuncios_estoque(
     corpo = {"dia": relatorio.dia.isoformat(), "modo": relatorio.modo,
              "desligar": len(relatorio.desligar), "alertar": len(relatorio.alertar),
              "enviados": 0, "ja_tinham": 0}
+    cartoes = [torre_anuncios_estoque.cartao(p) for p in relatorio.propostas if p.canal == "tiktok"]
     if simular:
         corpo["mensagem"], corpo["blocos"] = (msg.texto, msg.blocos) if msg else (None, None)
+        corpo["cartoes"] = [c.blocos for c in cartoes]
         return corpo
     try:
         if db is None:
@@ -288,6 +292,14 @@ def disparar_anuncios_estoque(
                 reserva=msg_canal.reserva)
         except SlackFalhou as exc:
             falhas.append(str(exc))
+    if canal and cartoes:   # depois da mensagem: quem lê vê o contexto e logo abaixo os pedidos de ok
+        corpo["cartoes"] = 0
+        for p, c in zip((p for p in relatorio.propostas if p.canal == "tiktok"), cartoes):
+            try:
+                corpo["cartoes"] += postar_no_canal_sem_repetir(
+                    token, canal, c.texto, torre_anuncios_estoque.chave_proposta(relatorio.dia, p), blocos=c.blocos)
+            except SlackFalhou as exc:
+                falhas.append(str(exc))
     if falhas:
         logger.warning("anuncios-estoque: Slack falhou (%s)", "; ".join(falhas))
         raise HTTPException(502, "Slack recusou o envio.") from None

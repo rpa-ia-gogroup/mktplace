@@ -36,7 +36,9 @@ def gravar(db: Session, r: Relatorio) -> None:
     # shortcut: o cast jsonb so' vale no Postgres; o SQLite dos testes guarda o texto puro.
     payload = "CAST(:payload AS jsonb)" if db.get_bind().dialect.name == "postgresql" else ":payload"
     db.execute(text(SQL_GRAVAR.format(payload=payload)),
-               {"dia": r.dia, "modo": r.modo, "payload": json.dumps(r.model_dump(mode="json"))})
+               # aprovação é o modo real com ok no canal: mesma linha do dia (a tabela só aceita simulacao/real)
+               {"dia": r.dia, "modo": "real" if r.modo == "aprovacao" else r.modo,
+                "payload": json.dumps(r.model_dump(mode="json"))})
     db.commit()
 
 
