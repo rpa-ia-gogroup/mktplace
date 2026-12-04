@@ -55,6 +55,7 @@ from app.services.slack_dm import (
     enviar_dm_sem_repetir,
     enviar_itens_sem_repetir,
     postar_no_canal_sem_repetir,
+    postar_ou_atualizar_cartao,
 )
 
 logger = logging.getLogger(__name__)
@@ -293,13 +294,16 @@ def disparar_anuncios_estoque(
         except SlackFalhou as exc:
             falhas.append(str(exc))
     if canal and cartoes:   # depois da mensagem: quem lê vê o contexto e logo abaixo os pedidos de ok
-        corpo["cartoes"] = 0
+        corpo["cartoes"], corpo["cartoes_atualizados"] = 0, 0
         for p, c in zip((p for p in relatorio.propostas if p.canal == "tiktok"), cartoes):
-            try:
-                corpo["cartoes"] += postar_no_canal_sem_repetir(
+            try:   # proposta reenviada com cartão ainda sem clique: o cartão é refeito no lugar
+                feito = postar_ou_atualizar_cartao(
                     token, canal, c.texto, torre_anuncios_estoque.chave_proposta(relatorio.dia, p), blocos=c.blocos)
             except SlackFalhou as exc:
                 falhas.append(str(exc))
+                continue
+            corpo["cartoes"] += feito == "postou"
+            corpo["cartoes_atualizados"] += feito == "atualizou"
     if falhas:
         logger.warning("anuncios-estoque: Slack falhou (%s)", "; ".join(falhas))
         raise HTTPException(502, "Slack recusou o envio.") from None

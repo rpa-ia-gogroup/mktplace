@@ -397,8 +397,9 @@ def _ordem_do_bot(valor: str):
 
 def test_aprovacao_manda_a_mensagem_e_um_cartao_por_proposta_do_tiktok(ambiente, monkeypatch):
     cliente, enviar = ambiente
-    postar = _Espiao(devolve=True)
+    postar, cartao = _Espiao(devolve=True), _Espiao(devolve="postou")
     monkeypatch.setattr(rota, "postar_no_canal_sem_repetir", postar)
+    monkeypatch.setattr(rota, "postar_ou_atualizar_cartao", cartao)
     shopee = dict(PROPOSTA, canal="shopee", skus=["10125"])
     religa = dict(PROPOSTA, acao="religar", marca="barbours", skus=["BB02075"], nome=None, motivo="")
     corpo = dict(CORPO, modo="aprovacao", desligar=[LINHA, dict(LINHA, sku="20625")],
@@ -408,7 +409,8 @@ def test_aprovacao_manda_a_mensagem_e_um_cartao_por_proposta_do_tiktok(ambiente,
     abertura = enviar.chamadas[0][1]["blocos"][0]["text"]["text"]
     assert "quero desligar *2 produtos*" in abertura and "cartão no canal do projeto" in abertura
     assert "| ⏳ Aguarda ok: desligar |" in enviar.chamadas[0][1]["blocos"][1]["text"]
-    (msg, _), (c1, k1), (c2, k2) = [(a, k) for a, k in postar.chamadas]
+    (msg, _), = postar.chamadas
+    (c1, k1), (c2, k2) = cartao.chamadas
     assert msg[3] == "anuncios-estoque:2026-12-02:aprovacao"   # a mensagem vem antes dos cartões
     assert c1[3] == "anuncios-proposta:2026-12-02:desligar:apice:tiktok:20625"
     assert c2[3] == "anuncios-proposta:2026-12-02:religar:barbours:tiktok:BB02075"
@@ -469,3 +471,28 @@ def test_cartao_diz_o_porque_numa_frase_e_mostra_a_conta():
     religa = tae.cartao(tae.Proposta.model_validate(dict(PROPOSTA, acao="religar", estoque=500, x=10, cobertura=50,
                                                          motivo="cobertura ok"))).blocos[0]["text"]["text"]
     assert "Porque o estoque voltou: dá para *50,0 dias* nesse ritmo de vendas." in religa
+
+
+def test_cartao_reenviado_sem_clique_e_refeito_no_lugar_e_o_respondido_fica():
+    """Usuário, 04/12: os cartões das 8h no formato velho devem ganhar o novo, no mesmo lugar."""
+    from app.services import slack_dm
+
+    def meta(chave):
+        return {"event_type": slack_dm.EVENTO_METADATA, "event_payload": {"chave": chave}}
+    historico = {"messages": [
+        {"ts": "1.1", "metadata": meta("a"), "blocks": [{"type": "section"}, {"type": "actions"}]},
+        {"ts": "1.2", "metadata": meta("b"), "blocks": [{"type": "section"}, {"type": "context"}]}]}
+    chamadas = []
+
+    def chamar(token, metodo, campos):
+        chamadas.append((metodo, campos))
+        return historico if metodo == "conversations.history" else {"ok": True}
+    novo = [{"type": "section", "text": {"type": "mrkdwn", "text": "novo"}}]
+    assert slack_dm.postar_ou_atualizar_cartao("t", "C1", "x", "a", blocos=novo, chamar=chamar) == "atualizou"
+    metodo, campos = chamadas[-1]
+    assert (metodo, campos["ts"], json.loads(campos["blocks"])) == ("chat.update", "1.1", novo)
+    assert json.loads(campos["metadata"])["event_payload"]["chave"] == "a"   # segue achável na próxima
+    assert slack_dm.postar_ou_atualizar_cartao("t", "C1", "x", "b", blocos=novo, chamar=chamar) == "ja_tinha"
+    assert chamadas[-1][0] == "conversations.history"   # o já respondido fica como está
+    assert slack_dm.postar_ou_atualizar_cartao("t", "C1", "x", "c", blocos=novo, chamar=chamar) == "postou"
+    assert chamadas[-1][0] == "chat.postMessage"
