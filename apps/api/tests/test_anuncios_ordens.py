@@ -82,7 +82,7 @@ def test_texto_no_canal_nao_e_ordem_so_a_confirmacao_do_botao():
     slack = _canal(_confirmou(CLIQUE, DONO, marca="kokeshi"))
     ordens = o.ler_ordens("t", "C1", {DONO, NATH}, AGORA, chamar=slack)
     assert ordens == [{"ts": CARTAO, "thread": PEDIU, "usuario": DONO, "acao": "desligar", "skus": ["40159"],
-                      "marca": "kokeshi"}]
+                      "marca": "kokeshi", "cartao_do_robo": False}]
     assert slack.postados == []                      # o "Recebi" é do agente: a Torre não repete
     assert o.ler_ordens("t", "C1", {DONO, NATH}, AGORA, chamar=slack) == ordens   # pendente até o DAG fechar
 
@@ -231,3 +231,16 @@ def test_rotas_exigem_o_token_e_passam_canal_e_autorizados(cliente, monkeypatch)
     assert cliente.post(URL + "/resultado", json=corpo, headers={"X-Alerta-Token": SEGREDO}).json() == {"postou": True}
     ruim = dict(corpo, ts="abc")
     assert cliente.post(URL + "/resultado", json=ruim, headers={"X-Alerta-Token": SEGREDO}).status_code == 422
+
+
+def test_ok_no_cartao_do_robo_vem_marcado_e_ordem_digitada_nao():
+    """Review 04/12: "@Torre retirar 40159 kokeshi" digitado montava a mesma ordem do cartão do robô e virava
+    ação do robô (sem trava). Só a thread do cartão do modo aprovação marca `cartao_do_robo`."""
+    cartao = _msg(PEDIU, BOT, "Vou tirar do ar no TikTok: 40159 (Kokeshi). De acordo?", bot_id=BOT_ID,
+                  metadata={"event_type": "torre_alerta", "event_payload": {
+                      "chave": "anuncios-proposta:2026-12-04:desligar:kokeshi:tiktok:40159"}})
+    slack = _Slack([cartao], {PEDIU: [_confirmou(CLIQUE, DONO, marca="kokeshi", ordem=PEDIU)]})
+    (ordem,) = o.ler_ordens("t", "C1", {DONO}, AGORA, chamar=slack)
+    assert ordem["cartao_do_robo"] is True and ordem["skus"] == ["40159"]
+    (digitada,) = o.ler_ordens("t", "C1", {DONO}, AGORA, chamar=_canal(_confirmou(CLIQUE, DONO, marca="kokeshi")))
+    assert digitada["cartao_do_robo"] is False
