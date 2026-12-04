@@ -155,9 +155,8 @@ export default function KpiDrilldownContent({
             <button
               type="button"
               data-testid="kpi-detalhe-csv"
-              title="Baixa receita, pedidos, ticket e Ads por marca para abrir no Excel"
-              onClick={() => baixarCsv(csvDoDetalhe(brands), nomeDoCsvDoDetalhe(kind, periodLabel))}
-              className="-my-3 ml-auto inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-accent-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              onClick={() => baixarCsv(csvDoDetalhe(brands), nomeDoCsvDoDetalhe(channels, periodLabel))}
+              className="ml-auto inline-flex min-h-[44px] sm:-my-3 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-accent-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             >
               <Download aria-hidden="true" className="h-3.5 w-3.5" />
               Baixar planilha

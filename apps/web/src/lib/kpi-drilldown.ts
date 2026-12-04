@@ -224,10 +224,12 @@ export function csvDoDetalhe(brands: BrandRow[]): string {
   );
 }
 
-/** "torre-investimento-em-ads-01-11-2026-a-30-11-2026.csv" */
-export function nomeDoCsvDoDetalhe(kind: KpiKind, periodLabel: string): string {
+/** "torre-gerencial-por-marca[-canais]-<periodo>.csv": o conteudo e' o mesmo em todo KPI; o canal so' entra quando o filtro nao e' todos. */
+export function nomeDoCsvDoDetalhe(channels: readonly Marketplace[], periodLabel: string): string {
   const slug = (s: string) =>
     s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
       .replace(/\s*[–-]\s*/g, " a ").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-  return `torre-${slug(KPI_META[kind].label)}-${slug(periodLabel)}.csv`;
+  const todos = (["tiktok", "ml", "shopee"] as const).every((c) => channels.includes(c));
+  const canais = todos ? "" : `${channels.map((c) => slug(CHANNEL_LABEL[c])).join("-")}-`;
+  return `torre-gerencial-por-marca-${canais}${slug(periodLabel)}.csv`;
 }

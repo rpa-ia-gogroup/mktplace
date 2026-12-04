@@ -242,5 +242,8 @@ test("csvDoDetalhe: uma linha por marca, numeros com virgula, sem dado vazio e B
   // sem pedido: ticket vazio (nunca o 99 fantasma); sem Ads: vazio, nunca 0
   assert.equal(linhas[2], "LESCENT;0,00;0;;;;;;");
   assert.equal(linhas.length, 3);
-  assert.equal(nomeDoCsvDoDetalhe("ad_spend", "01/11/2026 – 30/11/2026"), "torre-investimento-em-ads-01-11-2026-a-30-11-2026.csv");
+  // mesmo conteudo em todo KPI: nome nao leva o KPI; canal entra so' quando o filtro nao e' todos
+  assert.equal(nomeDoCsvDoDetalhe(["tiktok", "ml", "shopee"], "01/11/2026 – 30/11/2026"), "torre-gerencial-por-marca-01-11-2026-a-30-11-2026.csv");
+  assert.equal(nomeDoCsvDoDetalhe(["shopee"], "01/11/2026 – 30/11/2026"), "torre-gerencial-por-marca-shopee-01-11-2026-a-30-11-2026.csv");
+  assert.equal(nomeDoCsvDoDetalhe(["ml", "shopee"], "Hoje"), "torre-gerencial-por-marca-mercado-livre-shopee-hoje.csv");
 });
