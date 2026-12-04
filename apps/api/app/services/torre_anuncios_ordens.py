@@ -83,6 +83,14 @@ def _estados(respostas: list[dict], eu: dict) -> dict[str, dict]:
     return out
 
 
+def _cartao_do_robo(mae: dict) -> bool:
+    """A thread é um cartão do modo aprovação (postado pela Torre com a chave `anuncios-proposta:`): o ok
+    é ação do robô. Ordem digitada ("@Torre retirar 40159") mora em outra thread e segue como ordem de gente
+    (review de 04/12: a mesma ordem digitada casava com a proposta e virava ação do robô, sem trava)."""
+    meta = mae.get("metadata") or {}
+    return str((meta.get("event_payload") or {}).get("chave") or "").startswith("anuncios-proposta:")
+
+
 def ler_ordens(token: str, canal: str, autorizados: set[str], agora: float,
                chamar: Chamador = _slack) -> list[dict]:
     """Ordens confirmadas e ainda não executadas, da mais antiga para a mais nova. Recusa na thread a
@@ -98,7 +106,8 @@ def ler_ordens(token: str, canal: str, autorizados: set[str], agora: float,
     # o canal do projeto tem poucas por dia. Passou disso, paginar pelo cursor. (Clique em thread com mais
     # de 71 h o agente recusa na hora, para a ordem não ficar esperando uma leitura que não vem.)
     historico = chamar(token, "conversations.history", {
-        "channel": canal, "oldest": f"{agora - THREADS_HORAS * 3600:.6f}", "limit": "200"})
+        "channel": canal, "oldest": f"{agora - THREADS_HORAS * 3600:.6f}", "limit": "200",
+        "include_all_metadata": "true"})
     pendentes: list[tuple[float, dict]] = []
     for mae in sorted(historico.get("messages") or [], key=lambda m: float(m.get("ts") or 0)):
         # resposta enviada também ao canal é lida na thread dela; thread sem nada recente não tem ordem viva
@@ -117,7 +126,8 @@ def ler_ordens(token: str, canal: str, autorizados: set[str], agora: float,
                            "aqui só recebo ordem de quem está autorizado no projeto.",
                            {"estado": RECUSADA, "ordem": ordem})
             else:
-                pendentes.append((e["quando"], {"ts": ordem, "thread": mae["ts"], **pedido}))
+                pendentes.append((e["quando"], {"ts": ordem, "thread": mae["ts"], **pedido,
+                                                "cartao_do_robo": _cartao_do_robo(mae)}))
     return [p for _, p in sorted(pendentes, key=lambda x: x[0])]
 
 
