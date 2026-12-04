@@ -236,7 +236,9 @@ Pinheiro e Pedro Lucas Amorim), executa no TikTok e responde na thread. E tem qu
   marca), pergunta. Marketplace ele não pergunta: só o TikTok executa, e ele explica por quê.
 - **Só o clique vale:** a resposta do agente termina com um cartão ("Tirar do ar no TikTok: `40159`")
   e os botões Confirmar e Cancelar. Texto no canal nunca executa nada. Quem clica responde pela
-  ordem e precisa estar na lista de autorizados: se não estiver, a Torre recusa na thread.
+  ordem e precisa estar na lista de autorizados: quem não está é avisado na hora pelo agente (só a
+  pessoa vê, e o cartão segue valendo), e a Torre confere de novo antes de executar. O cartão vale
+  por 6 horas; depois disso é pedir de novo, para a análise sair com os números de agora.
 - **Como funciona:** o clique vira uma resposta do bot na thread ("Recebi..."), com a ordem na
   `metadata` (`torre_ordem_anuncio`, estado `recebida`: `ordem` = ts do cartão, `usuario`, `acao`,
   `skus`, `marca`). O DAG `marketplace_estoque_anuncios_ordens` (Airflow, a cada 5 min) chama

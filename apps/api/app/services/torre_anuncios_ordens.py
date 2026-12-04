@@ -76,7 +76,7 @@ def _estados(respostas: list[dict], eu: dict) -> dict[str, dict]:
     out: dict[str, dict] = {}
     for m in respostas:
         meta = m.get("metadata") or {}
-        do_bot = m.get("user") == eu.get("user_id") or (m.get("bot_id") and m.get("bot_id") == eu.get("bot_id"))
+        do_bot = any(eu.get(k) and m.get(c) == eu.get(k) for c, k in (("user", "user_id"), ("bot_id", "bot_id")))
         if meta.get("event_type") == EVENTO_ORDEM and do_bot:
             payload = meta.get("event_payload") or {}
             out[payload.get("ordem") or m["ts"]] = {**payload, "quando": float(m["ts"])}
@@ -87,16 +87,19 @@ def ler_ordens(token: str, canal: str, autorizados: set[str], agora: float,
                chamar: Chamador = _slack) -> list[dict]:
     """Ordens confirmadas e ainda não executadas, da mais antiga para a mais nova. Recusa na thread a
     confirmação de quem não é autorizado ou que chegou mal formada. Levanta `SlackFalhou` se o Slack
-    não responder.
+    não responder. A ordem da lista é a dos cliques: com dois cartões do mesmo produto, vale o último.
 
     A confirmação fica na thread em que a pessoa pediu (mensagem solta no canal ou resposta ao
     relatório do dia): por isso as mensagens-mãe são lidas numa janela maior e a idade que conta é a
     da própria confirmação. Duas confirmações do mesmo cartão (clique duplo) são uma ordem só."""
     eu = chamar(token, "auth.test", {})
     corte = agora - JANELA_HORAS * 3600
+    # shortcut: lê até 200 mensagens-mãe em 72 h e as 200 primeiras respostas de cada thread, sem paginar;
+    # o canal do projeto tem poucas por dia. Passou disso, paginar pelo cursor. (Clique em thread com mais
+    # de 71 h o agente recusa na hora, para a ordem não ficar esperando uma leitura que não vem.)
     historico = chamar(token, "conversations.history", {
         "channel": canal, "oldest": f"{agora - THREADS_HORAS * 3600:.6f}", "limit": "200"})
-    pendentes: list[dict] = []
+    pendentes: list[tuple[float, dict]] = []
     for mae in sorted(historico.get("messages") or [], key=lambda m: float(m.get("ts") or 0)):
         # resposta enviada também ao canal é lida na thread dela; thread sem nada recente não tem ordem viva
         if mae.get("thread_ts") not in (None, mae["ts"]) or float(mae.get("latest_reply") or 0) < corte:
@@ -114,8 +117,8 @@ def ler_ordens(token: str, canal: str, autorizados: set[str], agora: float,
                            "aqui só recebo ordem de quem está autorizado no projeto.",
                            {"estado": RECUSADA, "ordem": ordem})
             else:
-                pendentes.append({"ts": ordem, "thread": mae["ts"], **pedido})
-    return sorted(pendentes, key=lambda o: float(o["ts"]))
+                pendentes.append((e["quando"], {"ts": ordem, "thread": mae["ts"], **pedido}))
+    return [p for _, p in sorted(pendentes, key=lambda x: x[0])]
 
 
 class ItemResultado(BaseModel):

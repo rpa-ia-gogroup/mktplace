@@ -29,10 +29,11 @@ class _Slack:
         self.postados: list[dict] = []
         self.lidas: list[str] = []
         self.relogio = 1796329900.0
+        self.eu = {"user_id": BOT, "bot_id": BOT_ID}
 
     def __call__(self, _token: str, metodo: str, campos: dict) -> dict:
         if metodo == "auth.test":
-            return {"ok": True, "user_id": BOT, "bot_id": BOT_ID}
+            return {"ok": True, **self.eu}
         if metodo == "conversations.history":
             assert campos["oldest"] == f"{AGORA - 72 * 3600:.6f}"
             maes = []
@@ -124,6 +125,20 @@ def test_clique_duplo_e_uma_ordem_e_cartoes_diferentes_sao_duas():
     ordens = o.ler_ordens("t", "C1", {DONO, NATH}, AGORA, chamar=slack)
     assert [(x["ts"], x["usuario"], x["acao"], x["skus"], x["marca"]) for x in ordens] == [
         (CARTAO, NATH, "desligar", ["40159"], None), (outro, NATH, "religar", ["KIT150", "BB02075"], None)]
+
+
+def test_bot_sem_identidade_nao_aceita_mensagem_sem_autor():
+    slack = _canal(_confirmou(CLIQUE, DONO, username="webhook"))   # mensagem sem user nem bot_id
+    slack.eu = {}                                                   # auth.test sem os ids: vazio não casa com vazio
+    assert o.ler_ordens("t", "C1", {DONO}, AGORA, chamar=slack) == [] and slack.postados == []
+
+
+def test_ordens_saem_na_ordem_dos_cliques_nao_dos_cartoes():
+    outro = "1796329030.000100"   # cartão mais novo, clicado antes: o do último clique tem de ficar por último
+    slack = _canal(_confirmou("1796329040.000100", DONO, "religar", ordem=outro),
+                   _confirmou("1796329050.000100", DONO))
+    ordens = o.ler_ordens("t", "C1", {DONO}, AGORA, chamar=slack)
+    assert [(x["ts"], x["acao"]) for x in ordens] == [(outro, "religar"), (CARTAO, "desligar")]
 
 
 def test_confirmacao_velha_nao_acorda_e_thread_parada_nem_e_lida():
