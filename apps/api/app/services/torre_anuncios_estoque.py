@@ -19,10 +19,17 @@ O relatório também é gravado (`robo_anuncios_historico.py`) para o MCP respon
 Canal do projeto (usuário, 03/12): o TikTok é o primeiro a agir sozinho, então tudo dele vai também
 para o #proj-ttk-liga-desliga: o recorte TikTok do relatório (desligou, religou, não conseguiu,
 avisos) e qualquer erro que pare o robô (`Erro`, rota `/alertas/anuncios-estoque/erro`).
+
+Modo aprovação (usuário, 04/12: "fique no modo real, mas pendente de aprovação: ele manda 'vou desligar
+isso, de acordo?' e alguém clica no botão no grupo"): o robô não executa; cada ação nova do dia vem em
+`propostas` e vira um cartão no canal com os mesmos botões do cartão de ordem do agente
+(`ordem_confirmar`/`ordem_cancelar`, valor = a ordem). O clique é tratado pelo bot (`torre-slack-bot`) e vira
+ordem como qualquer outra; o DAG de ordens reconhece a proposta do robô e executa como ação do robô.
 """
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from datetime import date
 from typing import Literal, Optional
@@ -68,6 +75,21 @@ class Execucao(BaseModel):
     skus: list[str] = Field(default_factory=list, max_length=20)
 
 
+class Proposta(BaseModel):
+    """Ação que o robô quer fazer e espera o ok de alguém no canal (modo aprovação)."""
+    acao: Literal["desligar", "religar"]
+    marca: str = Field(max_length=40)
+    canal: str = Field(max_length=20)
+    skus: list[str] = Field(min_length=1, max_length=10)   # o cartão vira ordem por SKU (bot e Torre: até 10)
+    nome: Optional[str] = Field(default=None, max_length=120)
+    curva: Optional[str] = Field(default=None, max_length=4)
+    estoque: Optional[float] = None
+    x: Optional[float] = None
+    cobertura: Optional[float] = None
+    motivo: str = Field(default="", max_length=200)
+    anuncios: list[str] = Field(default_factory=list, max_length=20)
+
+
 class Novidades(BaseModel):
     """Rodada de hora em hora, depois do relatório inteiro do dia: só o que mudou desde a anterior."""
     hora: int = Field(ge=0, le=23)
@@ -80,8 +102,9 @@ class Novidades(BaseModel):
 
 class Relatorio(BaseModel):
     dia: date
-    # lista = só os anúncios com SKU da lista de teste são mexidos; o resto segue simulação
-    modo: Literal["simulacao", "lista", "real"]
+    # lista = só os anúncios com SKU da lista de teste são mexidos; o resto segue simulação.
+    # aprovacao = real, mas cada ação espera o ok de alguém no canal (`propostas`)
+    modo: Literal["simulacao", "lista", "aprovacao", "real"]
     desligar: list[Linha] = Field(default_factory=list, max_length=2000)
     alertar: list[Linha] = Field(default_factory=list, max_length=2000)
     variacao_baixa: list[Linha] = Field(default_factory=list, max_length=2000)
@@ -103,6 +126,7 @@ class Relatorio(BaseModel):
     demais: list[Linha] = Field(default_factory=list, max_length=5000)
     rodada: Optional[str] = Field(default=None, max_length=40)   # só em disparo manual do DAG
     novidades: Optional[Novidades] = None   # rodada de hora em hora: a mensagem é só isto
+    propostas: list[Proposta] = Field(default_factory=list, max_length=100)   # só as novas desta rodada
 
 
 class Erro(BaseModel):
@@ -148,7 +172,7 @@ def recorte(r: Relatorio, canal: str) -> Relatorio:
     nov = r.novidades and r.novidades.model_copy(
         update=so_o_canal(r.novidades, ("desligar", "variacao_baixa", "nao_tocou", "saiu", "executado")))
     return r.model_copy(update={**so_o_canal(r, ("desligar", "religar", "alertar", "variacao_baixa", "nao_tocou",
-                                                  "executado")), "novidades": nov})
+                                                  "executado", "propostas")), "novidades": nov})
 
 
 def chave(r: Relatorio) -> str:
@@ -258,8 +282,11 @@ def tabela(r: Relatorio, voltou: list[Linha] = ()) -> list[dict]:
     canais = list(CANAIS) + sorted(
         {l.canal for l in r.desligar + r.religar + r.alertar + r.variacao_baixa} - set(CANAIS))
     for canal in canais:
-        desligaria = "🟠 No limite (fora do teste)" if r.modo == "lista" and canal == "tiktok" else "🔴 Desligaria"
-        for situacao, lista, repete in ((desligaria, r.desligar, False), ("🟢 Religaria", r.religar, False),
+        aprova = r.modo == "aprovacao" and canal == "tiktok"
+        desligaria = ("🟠 No limite (fora do teste)" if r.modo == "lista" and canal == "tiktok"
+                      else "⏳ Aguarda ok: desligar" if aprova else "🔴 Desligaria")
+        religaria = "⏳ Aguarda ok: religar" if aprova else "🟢 Religaria"
+        for situacao, lista, repete in ((desligaria, r.desligar, False), (religaria, r.religar, False),
                                         ("⚠️ Em risco", r.alertar, True),
                                         ("🟡 Variação acabando", r.variacao_baixa, True)):
             # no teste/real, o que já entrou em "Desliguei" não se repete no plano
@@ -336,6 +363,8 @@ def _abertura(r: Relatorio) -> str:
         faria = (f"se estivesse valendo, hoje eu desligaria *{_plural(n, 'produto', 'produtos')}* "
                  f"que não aguentam nem 2–3 dias de venda." if n else "hoje eu não desligaria nada.")
         return f"*Fala{NOME}! :wave:*\nAinda estou só simulando, não mexi em nada: {faria}{em_risco}{recados}"
+    if r.modo == "aprovacao":
+        return f"*Fala{NOME}! :wave:*\n{_pedido_de_ok(r)}{em_risco}{recados}"
     ok = [e for e in r.executado if e.resultado == "ok"]
     desl = sum(1 for e in ok if e.acao == "desligar")
     rel = sum(1 for e in ok if e.acao == "religar")
@@ -353,6 +382,19 @@ def _abertura(r: Relatorio) -> str:
     teste = " (só nos produtos da lista de teste)" if r.modo == "lista" else ""
     erro = f" {_plural(falhou, 'não deu', 'não deram')} certo, te conto abaixo." if falhou else ""
     return f"*Fala{NOME}! :wave:*\nHoje{teste} eu {feito}{erro}{em_risco}{recados}"
+
+
+def _pedido_de_ok(r: Relatorio) -> str:
+    """Modo aprovação: o que o robô quer fazer no TikTok e onde se aprova."""
+    def n(ls: list[Linha]) -> int:
+        return len({(l.marca, l.sku) for l in ls if l.canal == "tiktok"})
+    partes = [t for c, t in ((n(r.desligar), f"desligar *{_plural(n(r.desligar), 'produto', 'produtos')}* que não "
+                                             "aguentam nem 2–3 dias de venda"),
+                             (n(r.religar), f"religar *{n(r.religar)}* que voltaram a ter estoque")) if c]
+    if not partes:
+        return "No TikTok, hoje não tenho nada para desligar nem religar."
+    return (f"No TikTok, quero {_junta(partes)}. Cada um tem um cartão no canal do projeto: com o ok de "
+            "alguém, eu faço em até 5 minutos.")
 
 
 def montar(r: Relatorio) -> sb.Mensagem:
@@ -375,7 +417,8 @@ def montar(r: Relatorio) -> sb.Mensagem:
         blocos.append(sb.divisor())
         blocos.append(sb.secao(f"*{CANAIS.get(canal, canal)}*"))
         rotulo = ("Desligaria" if r.modo == "simulacao" or canal != "tiktok"
-                  else "Também estão no limite (fora da lista de teste)" if r.modo == "lista" else "Desligaria")
+                  else "Também estão no limite (fora da lista de teste)" if r.modo == "lista"
+                  else "Aguardando ok para desligar" if r.modo == "aprovacao" else "Desligaria")
         blocos += _bloco(f":red_circle: {rotulo}", desl)
         blocos += _bloco(":large_green_circle: Religaria", rel)
         blocos += _bloco(":warning: Em risco, mas ainda no ar", alerta)
@@ -386,7 +429,7 @@ def montar(r: Relatorio) -> sb.Mensagem:
     em_tabela = tabela(r)
     ok = sum(1 for e in r.executado if e.resultado == "ok")
     resumo = (f"Fala{NOME}! Robô de anúncios {r.dia:%d/%m}: "
-              + (f"{len(r.desligar)} desligaria, {len(r.alertar)} em risco" if r.modo == "simulacao"
+              + (f"{len(r.desligar)} desligaria, {len(r.alertar)} em risco" if r.modo in ("simulacao", "aprovacao")
                  else f"{ok} ação(ões) feitas, {len(r.alertar)} em risco"))
     # shortcut: os dois layouts convivem até a tabela rodar uns dias no Slack; depois, apagar `_bloco`/`_feito`
     reserva = sb.limitar(blocos)
@@ -425,7 +468,8 @@ def montar_novidades(r: Relatorio) -> Optional[sb.Mensagem]:
               if c]
     if not partes:
         return None
-    simulando = " · ainda só simulando" if r.modo == "simulacao" else ""
+    simulando = (" · ainda só simulando" if r.modo == "simulacao"
+                 else " · os novos têm cartão para aprovar" if r.modo == "aprovacao" and r.propostas else "")
     abertura = sb.secao(f"*Atualização das {n.hora}h*{simulando}: desde a última rodada, {_junta(partes)}.")
     reserva = sb.limitar([abertura] + _feito(so_isto)
                          + _bloco(":red_circle: Entrou no limite", sem(so_isto.desligar))
@@ -440,3 +484,37 @@ def montar_novidades(r: Relatorio) -> Optional[sb.Mensagem]:
 def mensagem(r: Relatorio) -> Optional[sb.Mensagem]:
     """O relatório inteiro, ou só o que mudou na rodada da hora (None: nada mudou)."""
     return montar(r) if r.novidades is None else montar_novidades(r)
+
+
+#: como o cartão fala de cada ação (o "Recebi" do bot usa "tirar do ar" / "voltar ao ar")
+_ACAO_CARTAO = {"desligar": "Vou tirar do ar no TikTok", "religar": "Vou voltar ao ar no TikTok"}
+
+
+def chave_proposta(dia: date, p: Proposta) -> str:
+    """Um cartão por ação, produto e dia: a próxima rodada não pergunta de novo o que ainda espera o ok."""
+    return f"anuncios-proposta:{dia.isoformat()}:{p.acao}:{p.marca}:{p.canal}:{','.join(sorted(p.skus))}"
+
+
+def cartao(p: Proposta) -> sb.Mensagem:
+    """O pedido de ok. Os botões são os do cartão de ordem do agente (mesmo `action_id` e valor = a ordem):
+    quem trata o clique é o bot, que confere o autorizado, responde "Recebi" na thread e fecha o cartão."""
+    marca = MARCAS.get(p.marca, p.marca)
+    produto = " · ".join(_cod(s) for s in p.skus) + (f" {p.nome}" if p.nome else "")
+    numeros = [f"estoque {_n(p.estoque)}"] if p.estoque is not None else []
+    if p.x:
+        numeros.append(f"vende ~{_n(p.x, 1 if p.x < 10 else 0)}/dia")
+    if p.cobertura is not None:
+        numeros.append(f"acaba em {_dias(p.cobertura)}")
+    if p.curva:
+        numeros.append(f"curva {p.curva}")
+    porque = f"\n_{p.motivo[:200]}_" if p.motivo else ""
+    md = (f"*{_ACAO_CARTAO[p.acao]} · {marca}. De acordo?*\n{produto}"
+          + (f"\n{' · '.join(numeros)}" if numeros else "") + porque)
+    ordem = json.dumps({"acao": p.acao, "skus": [s.upper() for s in p.skus], "marca": p.marca})
+    nao = "Manter no ar" if p.acao == "desligar" else "Deixar fora"
+    blocos = [sb.secao(md), {"type": "actions", "elements": [
+        {"type": "button", "action_id": "ordem_confirmar", "style": "primary",
+         "text": {"type": "plain_text", "text": "De acordo"}, "value": ordem},
+        {"type": "button", "action_id": "ordem_cancelar", "text": {"type": "plain_text", "text": nao}, "value": ordem},
+    ]}]
+    return sb.Mensagem(texto=f"{_ACAO_CARTAO[p.acao]}: {', '.join(p.skus)} ({marca}). De acordo?", blocos=blocos)

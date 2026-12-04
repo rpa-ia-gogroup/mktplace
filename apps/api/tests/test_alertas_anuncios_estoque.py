@@ -373,3 +373,71 @@ def test_rodada_da_hora_mostra_o_que_fez_com_os_numeros_do_relatorio():
     falhou = r.model_copy(update={"novidades": tae.Novidades(hora=12, executado=[dict(feito, resultado="erro: 500")])})
     assert "Tento de novo na próxima rodada" in json.dumps(tae.mensagem(falhou).reserva, ensure_ascii=False)
     assert tae.mensagem(r.model_copy(update={"novidades": None})).texto == tae.montar(r).texto   # sem novidades, o relatório inteiro
+
+
+# --- modo aprovação (usuário, 04/12): o robô pergunta no canal e só age com o ok de alguém ---
+
+PROPOSTA = {"acao": "desligar", "marca": "apice", "canal": "tiktok", "skus": ["20625"], "nome": "Esfoliante Melancia 300g",
+            "curva": "C", "estoque": 1, "x": 1.75, "cobertura": 0.57, "motivo": "cobertura abaixo de 3 dias",
+            "anuncios": ["1732308539435287636"]}
+
+
+def _ordem_do_bot(valor: str):
+    """Espelho de `ordemValida` do torre-slack-bot (src/index.ts): o cartão só vira ordem se passar nela."""
+    import re
+    c = json.loads(valor)
+    acao = {"retirar": "desligar", "desligar": "desligar", "voltar": "religar", "religar": "religar",
+            "liberar": "liberar"}.get(str(c.get("acao", "")).strip().lower())
+    skus = list(dict.fromkeys(str(x).strip().upper() for x in c.get("skus") or []))
+    ok = acao and 1 <= len(skus) <= 10 and all(re.fullmatch(r"[A-Z0-9][A-Z0-9._/-]{1,39}", x) for x in skus)
+    marca = re.sub(r"[^a-z]", "", str(c.get("marca") or "").lower())
+    return {"acao": acao, "skus": skus, "marca": marca} if ok and marca in {
+        "apice", "barbours", "kokeshi", "lescent", "rituaria"} else None
+
+
+def test_aprovacao_manda_a_mensagem_e_um_cartao_por_proposta_do_tiktok(ambiente, monkeypatch):
+    cliente, enviar = ambiente
+    postar = _Espiao(devolve=True)
+    monkeypatch.setattr(rota, "postar_no_canal_sem_repetir", postar)
+    shopee = dict(PROPOSTA, canal="shopee", skus=["10125"])
+    religa = dict(PROPOSTA, acao="religar", marca="barbours", skus=["BB02075"], nome=None, motivo="")
+    corpo = dict(CORPO, modo="aprovacao", desligar=[LINHA, dict(LINHA, sku="20625")],
+                 propostas=[PROPOSTA, shopee, religa])
+    r = _post(cliente, corpo=corpo)
+    assert r.status_code == 200 and r.json()["cartoes"] == 2   # a da Shopee não vira cartão: só o TikTok age
+    abertura = enviar.chamadas[0][1]["blocos"][0]["text"]["text"]
+    assert "quero desligar *2 produtos*" in abertura and "cartão no canal do projeto" in abertura
+    assert "| ⏳ Aguarda ok: desligar |" in enviar.chamadas[0][1]["blocos"][1]["text"]
+    (msg, _), (c1, k1), (c2, k2) = [(a, k) for a, k in postar.chamadas]
+    assert msg[3] == "anuncios-estoque:2026-12-02:aprovacao"   # a mensagem vem antes dos cartões
+    assert c1[3] == "anuncios-proposta:2026-12-02:desligar:apice:tiktok:20625"
+    assert c2[3] == "anuncios-proposta:2026-12-02:religar:barbours:tiktok:BB02075"
+    secao, botoes = k1["blocos"]
+    assert secao["text"]["text"].startswith("*Vou tirar do ar no TikTok · Ápice. De acordo?*")
+    assert "`20625` Esfoliante Melancia 300g" in secao["text"]["text"] and "acaba em 0,6 dia" in secao["text"]["text"]
+    sim, nao = botoes["elements"]
+    assert (sim["action_id"], nao["action_id"]) == ("ordem_confirmar", "ordem_cancelar")
+    assert sim["text"]["text"] == "De acordo" and nao["text"]["text"] == "Manter no ar"
+    assert _ordem_do_bot(sim["value"]) == {"acao": "desligar", "skus": ["20625"], "marca": "apice"}
+    assert _ordem_do_bot(k2["blocos"][1]["elements"][0]["value"]) == {"acao": "religar", "skus": ["BB02075"],
+                                                                      "marca": "barbours"}
+    assert "Vou voltar ao ar no TikTok · Barbour's" in k2["blocos"][0]["text"]["text"]
+
+
+def test_aprovacao_sem_proposta_nao_posta_cartao_e_simular_mostra_os_cartoes(ambiente, monkeypatch):
+    cliente, _ = ambiente
+    postar = _Espiao(devolve=True)
+    monkeypatch.setattr(rota, "postar_no_canal_sem_repetir", postar)
+    r = _post(cliente, corpo=dict(CORPO, modo="aprovacao"))
+    assert r.status_code == 200 and "cartoes" not in r.json() and len(postar.chamadas) == 1
+    r = _post(cliente, corpo=dict(CORPO, modo="aprovacao", propostas=[PROPOSTA]), simular="true")
+    assert r.json()["cartoes"][0][1]["elements"][0]["action_id"] == "ordem_confirmar"
+
+
+def test_aprovacao_na_rodada_da_hora_avisa_que_os_novos_tem_cartao():
+    r = tae.Relatorio.model_validate(dict(CORPO, modo="aprovacao", propostas=[PROPOSTA],
+                                          novidades={"hora": 10, "desligar": [dict(LINHA, sku="20625")]}))
+    abertura = tae.mensagem(r).blocos[0]["text"]["text"]
+    assert abertura.startswith("*Atualização das 10h* · os novos têm cartão para aprovar:")
+    vazio = tae.Relatorio.model_validate(dict(CORPO, modo="aprovacao", desligar=[]))
+    assert "hoje não tenho nada para desligar nem religar" in tae.mensagem(vazio).blocos[0]["text"]["text"]

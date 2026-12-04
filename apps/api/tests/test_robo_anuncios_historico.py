@@ -220,3 +220,13 @@ def test_vigia_avisa_o_canal_so_quando_o_relatorio_do_dia_nao_chegou(ambiente, s
     assert vigia(token="x").status_code == 401
     app.dependency_overrides[get_db] = lambda: None       # sem banco não alarma no escuro
     assert vigia().status_code == 503 and len(postar.chamadas) == 1
+
+
+def test_aprovacao_grava_na_linha_do_modo_real_do_dia(sessao):
+    hist.gravar(sessao, _rel(date(2026, 12, 4), "aprovacao", desligar=[L]))
+    hist.gravar(sessao, _rel(date(2026, 12, 4), "real"))   # trocar de modo no meio do dia: o último vence
+    ((dia, modo, payload),) = _gravadas(sessao)
+    assert modo == "real" and json.loads(payload)["modo"] == "real"
+    hist.gravar(sessao, _rel(date(2026, 12, 4), "aprovacao", desligar=[L]))
+    ((dia, modo, payload),) = _gravadas(sessao)
+    assert modo == "real" and json.loads(payload)["modo"] == "aprovacao"
