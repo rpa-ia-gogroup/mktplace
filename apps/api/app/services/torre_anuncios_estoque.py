@@ -7,6 +7,9 @@ Aqui só se valida a entrada e se monta a DM do bot "Torre": nenhuma regra mora 
 Uma DM por dia e modo (chave `anuncios-estoque:<dia>:<modo>`): o DAG pode repetir sem duplicar.
 Se o robô agiu, a chave leva o que ele fez: uma 2ª rodada no dia com ação nova avisa de novo.
 Disparo manual do DAG manda `rodada`, que entra na chave: quem pediu uma rodada nova recebe o aviso.
+O robô roda de hora em hora (usuário, 03/12): a 1ª rodada do dia manda o relatório inteiro; as seguintes
+mandam também `novidades` (o que entrou e saiu do limite e o que foi feito desde a anterior). Aí a
+mensagem é só isso, com chave da hora, e nada sai se nada mudou; o histórico grava o relatório inteiro.
 
 Formato (usuário, 03/12: "mostrar o nome do produto, em markdown, tabelas"): abertura + UMA tabela
 Markdown (bloco `markdown` do Slack) com situação, SKU, nome, estoque, venda/dia e quando acaba. O
@@ -65,6 +68,16 @@ class Execucao(BaseModel):
     skus: list[str] = Field(default_factory=list, max_length=20)
 
 
+class Novidades(BaseModel):
+    """Rodada de hora em hora, depois do relatório inteiro do dia: só o que mudou desde a anterior."""
+    hora: int = Field(ge=0, le=23)
+    desligar: list[Linha] = Field(default_factory=list, max_length=2000)
+    variacao_baixa: list[Linha] = Field(default_factory=list, max_length=2000)
+    nao_tocou: list[Linha] = Field(default_factory=list, max_length=2000)
+    saiu: list[Linha] = Field(default_factory=list, max_length=2000)   # voltou a ter estoque
+    executado: list[Execucao] = Field(default_factory=list, max_length=500)
+
+
 class Relatorio(BaseModel):
     dia: date
     # lista = só os anúncios com SKU da lista de teste são mexidos; o resto segue simulação
@@ -89,6 +102,7 @@ class Relatorio(BaseModel):
     # só para a consulta por produto ("por que tirar do ar, se tem X de estoque?"). Fora da mensagem.
     demais: list[Linha] = Field(default_factory=list, max_length=5000)
     rodada: Optional[str] = Field(default=None, max_length=40)   # só em disparo manual do DAG
+    novidades: Optional[Novidades] = None   # rodada de hora em hora: a mensagem é só isto
 
 
 class Erro(BaseModel):
@@ -129,13 +143,21 @@ def montar_sem_relatorio(dia: date) -> sb.Mensagem:
 
 def recorte(r: Relatorio, canal: str) -> Relatorio:
     """Só um canal de venda: linhas e ações."""
-    listas = ("desligar", "religar", "alertar", "variacao_baixa", "nao_tocou", "executado")
-    return r.model_copy(update={nome: [x for x in getattr(r, nome) if x.canal == canal] for nome in listas})
+    def so_o_canal(m: BaseModel, listas: tuple[str, ...]) -> dict:
+        return {nome: [x for x in getattr(m, nome) if x.canal == canal] for nome in listas}
+    nov = r.novidades and r.novidades.model_copy(
+        update=so_o_canal(r.novidades, ("desligar", "variacao_baixa", "nao_tocou", "saiu", "executado")))
+    return r.model_copy(update={**so_o_canal(r, ("desligar", "religar", "alertar", "variacao_baixa", "nao_tocou",
+                                                  "executado")), "novidades": nov})
 
 
 def chave(r: Relatorio) -> str:
     """Sem ação: uma DM por dia e modo. Com ação: a chave muda quando muda o que foi feito, para
-    uma rodada nova no mesmo dia (disparo manual depois da das 8h) não ficar sem aviso."""
+    uma rodada nova no mesmo dia (disparo manual depois da das 8h) não ficar sem aviso.
+    Rodada de hora em hora: uma mensagem por hora, com a mesma regra para o que foi feito nela."""
+    if r.novidades is not None:
+        r = r.model_copy(update={"rodada": f"{r.novidades.hora:02d}h", "executado": r.novidades.executado,
+                                 "novidades": None})
     base = f"anuncios-estoque:{r.dia.isoformat()}:{r.modo}" + (f":{r.rodada}" if r.rodada else "")
     if not r.executado:
         return base
@@ -213,10 +235,11 @@ def _celulas(situacao: str, l: Linha, obs: str, com_canal: bool) -> list[str]:
                _n(l.estoque), _n(l.x), acaba, obs])
 
 
-def tabela(r: Relatorio) -> list[dict]:
+def tabela(r: Relatorio, voltou: list[Linha] = ()) -> list[dict]:
     """As mesmas linhas do layout em tópicos, numa tabela só (o Slack não diz quantas cabem por
-    mensagem): feito de verdade no topo, depois o plano por canal, por fim o que o robô não tocou."""
-    plano = {(l.marca, l.canal, l.sku): l for l in r.desligar + r.religar}
+    mensagem): feito de verdade no topo, depois o plano por canal, por fim o que o robô não tocou.
+    `voltou`: na rodada da hora, o que saiu do limite (e não foi religado nela)."""
+    plano = {(l.marca, l.canal, l.sku): l for l in r.desligar + r.religar + list(voltou)}
     linhas: list[tuple[str, Linha, str]] = []   # (situação, linha, observação)
     vistos: set[tuple[str, str, str]] = set()
     for e in sorted(r.executado, key=lambda e: (e.resultado != "ok", e.acao)):
@@ -245,6 +268,7 @@ def tabela(r: Relatorio) -> list[dict]:
             # quem acaba primeiro no topo (pelo número que a coluna mostra), kits arrastados no fim
             do_canal.sort(key=lambda l: (l.motivo.startswith("componente"), _acaba_em(l) or 0))
             linhas += [(situacao, l, "") for l in do_canal]
+    linhas += [("🟢 Voltou a ter estoque", l, "") for l in voltou if (l.marca, l.canal, l.sku) not in feitos]
     linhas += [("✋ Não mexi", l, "") for l in r.nao_tocou]
     if not linhas:
         return []
@@ -293,7 +317,7 @@ def _feito(r: Relatorio) -> list[dict]:
             f"• `{', '.join(e.skus[:3]) or e.anuncio}` {MARCAS.get(e.marca, e.marca)} · {CANAIS.get(e.canal, e.canal)} — "
             f"não consegui {e.acao}: _{e.resultado.removeprefix('erro:').strip()[:120]}_"
             for e in falhou[:MAX_LINHAS])
-        blocos.append(sb.secao(f"*:x: Não consegui*\n{corpo}\n_Tento de novo amanhã._"))
+        blocos.append(sb.secao(f"*:x: Não consegui*\n{corpo}\n_Tento de novo na próxima rodada._"))
     return blocos
 
 
@@ -367,3 +391,52 @@ def montar(r: Relatorio) -> sb.Mensagem:
     # shortcut: os dois layouts convivem até a tabela rodar uns dias no Slack; depois, apagar `_bloco`/`_feito`
     reserva = sb.limitar(blocos)
     return sb.Mensagem(texto=resumo, blocos=[blocos[0]] + em_tabela if em_tabela else reserva, reserva=reserva)
+
+
+def _junta(partes: list[str]) -> str:
+    return ", ".join(partes[:-1]) + " e " + partes[-1] if len(partes) > 1 else partes[0]
+
+
+def montar_novidades(r: Relatorio) -> Optional[sb.Mensagem]:
+    """Rodada da hora: só o que mudou desde a anterior; o que foi feito leva os números do relatório.
+    Nada mudou: None (não sai mensagem)."""
+    n = r.novidades
+    feitos = {(e.marca, e.canal, s) for e in n.executado for s in e.skus}
+
+    def com(ls: list[Linha]) -> list[Linha]:
+        return [l for l in ls if (l.marca, l.canal, l.sku) in feitos]
+
+    def sem(ls: list[Linha]) -> list[Linha]:
+        return [l for l in ls if (l.marca, l.canal, l.sku) not in feitos]
+
+    so_isto = r.model_copy(update={"desligar": n.desligar + com(r.desligar), "religar": com(r.religar), "alertar": [],
+                                   "variacao_baixa": n.variacao_baixa, "nao_tocou": n.nao_tocou,
+                                   "executado": n.executado, "novidades": None})
+    ok = [e for e in n.executado if e.resultado == "ok"]
+    desl, rel = (sum(1 for e in ok if e.acao == a) for a in ("desligar", "religar"))
+    falhou = len(n.executado) - len(ok)
+    entrou = len({(l.marca, l.canal, l.sku) for l in sem(n.desligar + n.variacao_baixa + n.nao_tocou)})
+    voltou = len({(l.marca, l.canal, l.sku) for l in sem(n.saiu)})
+    partes = [t for c, t in ((desl, f"desliguei *{_plural(desl, 'anúncio', 'anúncios')}*"),
+                             (rel, f"religuei *{_plural(rel, 'anúncio', 'anúncios')}*"),
+                             (falhou, f"{_plural(falhou, 'ação não deu', 'ações não deram')} certo"),
+                             (entrou, f"*{_plural(entrou, 'produto entrou', 'produtos entraram')} no limite*"),
+                             (voltou, f"*{_plural(voltou, 'produto voltou', 'produtos voltaram')} a ter estoque*"))
+              if c]
+    if not partes:
+        return None
+    simulando = " · ainda só simulando" if r.modo == "simulacao" else ""
+    abertura = sb.secao(f"*Atualização das {n.hora}h*{simulando}: desde a última rodada, {_junta(partes)}.")
+    reserva = sb.limitar([abertura] + _feito(so_isto)
+                         + _bloco(":red_circle: Entrou no limite", sem(so_isto.desligar))
+                         + _bloco(":large_yellow_circle: Uma variação acabando (o anúncio segue no ar)", n.variacao_baixa)
+                         + _bloco(":large_green_circle: Voltou a ter estoque", sem(n.saiu))
+                         + _bloco(":raised_hand: Não mexi", n.nao_tocou, max_linhas=8))
+    em_tabela = tabela(so_isto, voltou=n.saiu)
+    return sb.Mensagem(texto=f"Robô de anúncios {r.dia:%d/%m}, atualização das {n.hora}h",
+                       blocos=[abertura] + em_tabela if em_tabela else reserva, reserva=reserva)
+
+
+def mensagem(r: Relatorio) -> Optional[sb.Mensagem]:
+    """O relatório inteiro, ou só o que mudou na rodada da hora (None: nada mudou)."""
+    return montar(r) if r.novidades is None else montar_novidades(r)
