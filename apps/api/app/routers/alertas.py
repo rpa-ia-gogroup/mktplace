@@ -244,6 +244,8 @@ def disparar_anuncios_estoque(
     Destinatários próprios (`ANUNCIOS_ESTOQUE_DESTINATARIOS`), não os da Expedição.
     O recorte TikTok vai também para o canal do projeto (`ANUNCIOS_ESTOQUE_CANAL_TIKTOK`), uma vez
     por chave; DM e canal são independentes: se um falhar o outro sai, e a rota responde 502.
+    Rodada de hora em hora (`novidades`): só o que mudou; sem mudança (no todo ou só no TikTok), não
+    sai mensagem, mas o histórico grava o relatório inteiro do mesmo jeito.
     """
     if not settings.alerta_webhook_secret.get_secret_value():
         raise HTTPException(503, "Alerta nao configurado.")
@@ -253,12 +255,12 @@ def disparar_anuncios_estoque(
     destinatarios = settings.anuncios_estoque_destinatarios_list
     if not simular and not (token and destinatarios):
         raise HTTPException(503, "Envio nao configurado.")
-    msg = torre_anuncios_estoque.montar(relatorio)
+    msg = torre_anuncios_estoque.mensagem(relatorio)   # None: rodada da hora sem novidade
     corpo = {"dia": relatorio.dia.isoformat(), "modo": relatorio.modo,
              "desligar": len(relatorio.desligar), "alertar": len(relatorio.alertar),
              "enviados": 0, "ja_tinham": 0}
     if simular:
-        corpo["mensagem"], corpo["blocos"] = msg.texto, msg.blocos
+        corpo["mensagem"], corpo["blocos"] = (msg.texto, msg.blocos) if msg else (None, None)
         return corpo
     try:
         if db is None:
@@ -270,15 +272,16 @@ def disparar_anuncios_estoque(
             db.rollback()
     falhas: list[str] = []
     try:
-        r = enviar_dm_sem_repetir(token, destinatarios, msg.texto, torre_anuncios_estoque.chave(relatorio),
-                                  blocos=msg.blocos, reserva=msg.reserva)
-        corpo.update(enviados=r.enviados, ja_tinham=r.ja_tinham)
+        if msg:
+            r = enviar_dm_sem_repetir(token, destinatarios, msg.texto, torre_anuncios_estoque.chave(relatorio),
+                                      blocos=msg.blocos, reserva=msg.reserva)
+            corpo.update(enviados=r.enviados, ja_tinham=r.ja_tinham)
     except SlackFalhou as exc:
         falhas.append(str(exc))
     canal = settings.anuncios_estoque_canal_tiktok
-    if canal:
-        tiktok = torre_anuncios_estoque.recorte(relatorio, "tiktok")
-        msg_canal = torre_anuncios_estoque.montar(tiktok)
+    tiktok = torre_anuncios_estoque.recorte(relatorio, "tiktok") if canal else None
+    msg_canal = tiktok and torre_anuncios_estoque.mensagem(tiktok)
+    if msg_canal:
         try:
             corpo["canal"] = postar_no_canal_sem_repetir(
                 token, canal, msg_canal.texto, torre_anuncios_estoque.chave(tiktok), blocos=msg_canal.blocos,

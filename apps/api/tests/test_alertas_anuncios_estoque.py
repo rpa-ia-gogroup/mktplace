@@ -307,3 +307,69 @@ def test_disparo_manual_tem_chave_propria():
     base = dict(dia="2026-12-03", modo="simulacao")
     assert tae.chave(tae.Relatorio(**base, rodada="ZfeMzXNA")) == "anuncios-estoque:2026-12-03:simulacao:ZfeMzXNA"
     assert tae.chave(tae.Relatorio(**base)) == "anuncios-estoque:2026-12-03:simulacao"
+
+
+# ---------- rodada de hora em hora: depois do relatório das 8h, só o que mudou ----------
+SAIU = dict(LINHA, sku="10001", estoque=500, x=10, cobertura=50, motivo="cobertura de 50 dias")
+NOVA = dict(LINHA, sku="20688", estoque=30, x=20, cobertura=1.5)
+
+
+def test_rodada_da_hora_manda_so_o_que_mudou_com_chave_da_hora(ambiente, monkeypatch):
+    cliente, enviar = ambiente
+    postar = _Espiao(devolve=True)
+    monkeypatch.setattr(rota, "postar_no_canal_sem_repetir", postar)
+    corpo = dict(CORPO, desligar=[LINHA, KIT, NOVA, dict(NOVA, canal="shopee", sku="S1")],
+                 novidades={"hora": 9, "desligar": [NOVA, dict(NOVA, canal="shopee", sku="S1")], "saiu": [SAIU]})
+    r = _post(cliente, corpo=corpo)
+    assert r.status_code == 200 and r.json()["enviados"] == 1
+    args, kwargs = enviar.chamadas[0]
+    assert args[3] == "anuncios-estoque:2026-12-02:simulacao:09h"
+    assert "9h" in args[2]
+    abertura, tabela = kwargs["blocos"][0]["text"]["text"], kwargs["blocos"][1]["text"]
+    assert abertura.startswith("*Atualização das 9h*") and "simulando" in abertura
+    assert "*2 produtos entraram no limite*" in abertura and "*1 produto voltou a ter estoque*" in abertura
+    assert "| 🔴 Desligaria | TikTok | `20688` |" in tabela and "| 🟢 Voltou a ter estoque | TikTok | `10001` |" in tabela
+    assert "`20563`" not in tabela and "KIT069" not in tabela   # o que não mudou não se repete
+    assert "`20688`" in json.dumps(kwargs["reserva"], ensure_ascii=False)
+    args, kwargs = postar.chamadas[0]
+    assert args[3] == "anuncios-estoque:2026-12-02:simulacao:09h"
+    texto = json.dumps(kwargs["blocos"], ensure_ascii=False)
+    assert "`20688`" in texto and "S1" not in texto and "*1 produto entrou no limite*" in texto
+
+
+def test_rodada_da_hora_sem_mudanca_nao_manda_nada_mas_grava_o_historico(ambiente, monkeypatch):
+    cliente, enviar = ambiente
+    postar, gravar = _Espiao(devolve=True), _Espiao()
+    monkeypatch.setattr(rota, "postar_no_canal_sem_repetir", postar)
+    monkeypatch.setattr(rota.robo_anuncios_historico, "gravar", gravar)
+    app.dependency_overrides[rota.get_db] = lambda: object()
+    try:
+        r = _post(cliente, corpo=dict(CORPO, novidades={"hora": 10}))
+    finally:
+        app.dependency_overrides.pop(rota.get_db, None)
+    assert r.status_code == 200 and r.json()["enviados"] == 0
+    assert enviar.chamadas == [] and postar.chamadas == []
+    assert len(gravar.chamadas) == 1 and gravar.chamadas[0][0][1].desligar[0].sku == "20563"   # o histórico é o relatório inteiro
+    simulado = _post(cliente, corpo=dict(CORPO, novidades={"hora": 10}), simular="true").json()
+    assert simulado["mensagem"] is None and simulado["blocos"] is None
+    # só a mudança de outro canal: a DM avisa, o canal do TikTok fica quieto
+    r = _post(cliente, corpo=dict(CORPO, novidades={"hora": 11, "saiu": [dict(SAIU, canal="ml")]}))
+    assert r.status_code == 200 and len(enviar.chamadas) == 1 and postar.chamadas == []
+
+
+def test_rodada_da_hora_mostra_o_que_fez_com_os_numeros_do_relatorio():
+    feito = dict(marca="apice", canal="tiktok", anuncio="1731", acao="desligar", resultado="ok", skus=["20563"])
+    religou = dict(feito, anuncio="77", acao="religar", skus=["10001"])
+    r = tae.Relatorio(dia="2026-12-04", modo="real", desligar=[LINHA], executado=[feito, religou],
+                      novidades={"hora": 11, "desligar": [LINHA], "saiu": [SAIU], "executado": [feito, religou]})
+    m = tae.mensagem(r)
+    abertura, tabela = m.blocos[0]["text"]["text"], m.blocos[1]["text"]
+    assert abertura == "*Atualização das 11h*: desde a última rodada, desliguei *1 anúncio* e religuei *1 anúncio*."
+    linhas = [l for l in tabela.split("\n") if l.startswith("| ")][2:]
+    assert len(linhas) == 2, tabela   # o que foi feito não se repete como "entrou" nem como "voltou"
+    assert linhas[0].startswith("| 🔴 Desliguei | `20563` | – | Ápice | 1.643 | 898 | 1,8 dia |")   # números do relatório
+    assert linhas[1].startswith("| 🟢 Religuei | `10001` |")
+    assert tae.chave(r) == tae.chave(r.model_copy()) and tae.chave(r).startswith("anuncios-estoque:2026-12-04:real:11h:")
+    falhou = r.model_copy(update={"novidades": tae.Novidades(hora=12, executado=[dict(feito, resultado="erro: 500")])})
+    assert "Tento de novo na próxima rodada" in json.dumps(tae.mensagem(falhou).reserva, ensure_ascii=False)
+    assert tae.mensagem(r.model_copy(update={"novidades": None})).texto == tae.montar(r).texto   # sem novidades, o relatório inteiro
