@@ -7,6 +7,7 @@
 import type { BrandRow, OverviewData } from "./api-client";
 import type { Marketplace } from "./mock-data";
 import { isMarketplaceSelected } from "./marketplace-filter.ts";
+import { buildProdutosCsvFile } from "./produtos-export.ts";
 
 /** `ad_spend` entrou no Gate V2-1: a faixa da Gerencial passou de 4 para 5
  * KPIs (GMV, Pedidos, Ticket Medio, Investimento em Ads e ROAS por canal). A
@@ -192,4 +193,43 @@ export function tituloDoDetalhe(key: KpiKind, channels: readonly string[]): stri
     if (ads.length === 1) return `TACOS · ${ads[0] === "ml" ? "ML" : "Shopee"}`;
   }
   return KPI_META[key].label;
+}
+
+// EXPORTAR-DETALHE — planilha por marca, pedida pelo time para abrir no Excel.
+const COLUNAS_DO_DETALHE = [
+  "Marca", "Receita (R$)", "Pedidos", "Ticket médio (R$)", "Investimento em Ads (R$)",
+  "Ads Mercado Livre (R$)", "Ads Shopee (R$)", "TACOS Mercado Livre (%)", "TACOS Shopee (%)",
+];
+
+/** Decimal com virgula e sem milhar, para o Excel pt-BR ler como numero; sem dado = celula vazia. */
+function num(v: number | null | undefined): string | null {
+  return v == null ? null : v.toFixed(2).replace(".", ",");
+}
+
+/** CSV (BOM, `;`) com uma linha por marca: receita, pedidos, ticket e Ads, o que o detalhe ja' carrega. */
+export function csvDoDetalhe(brands: BrandRow[]): string {
+  return buildProdutosCsvFile(
+    COLUNAS_DO_DETALHE,
+    brands.map((b) => ({
+      "Marca": b.label,
+      "Receita (R$)": num(b.total_gmv),
+      "Pedidos": b.orders,
+      "Ticket médio (R$)": b.orders > 0 ? num(b.avg_ticket) : null,
+      "Investimento em Ads (R$)": num(b.ad_spend),
+      "Ads Mercado Livre (R$)": num(b.ml_ad_spend),
+      "Ads Shopee (R$)": num(b.shopee_ad_spend),
+      "TACOS Mercado Livre (%)": num(b.ml_tacos_pct),
+      "TACOS Shopee (%)": num(b.shopee_tacos_pct),
+    })),
+  );
+}
+
+/** "torre-gerencial-por-marca[-canais]-<periodo>.csv": o conteudo e' o mesmo em todo KPI; o canal so' entra quando o filtro nao e' todos. */
+export function nomeDoCsvDoDetalhe(channels: readonly Marketplace[], periodLabel: string): string {
+  const slug = (s: string) =>
+    s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
+      .replace(/\s*[–-]\s*/g, " a ").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  const todos = (["tiktok", "ml", "shopee"] as const).every((c) => channels.includes(c));
+  const canais = todos ? "" : `${channels.map((c) => slug(CHANNEL_LABEL[c])).join("-")}-`;
+  return `torre-gerencial-por-marca-${canais}${slug(periodLabel)}.csv`;
 }

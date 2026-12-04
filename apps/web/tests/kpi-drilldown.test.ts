@@ -226,3 +226,24 @@ test("proximo destino: GMV/Pedidos/Ticket apontam para Canais; ROAS aponta para 
   assert.equal(KPI_META.avg_ticket.nextHref, "/canais");
   assert.equal(KPI_META.roas.nextHref, "/financeiro");
 });
+
+// EXPORTAR-DETALHE — planilha por marca (receita, pedidos, ticket e Ads) do detalhe dos KPIs.
+test("csvDoDetalhe: uma linha por marca, numeros com virgula, sem dado vazio e BOM para o Excel", async () => {
+  const { csvDoDetalhe, nomeDoCsvDoDetalhe } = await import("../src/lib/kpi-drilldown.ts");
+  const brands = [
+    makeBrand({ brand: "kokeshi", label: "KOKESHI", total_gmv: 1234.5, orders: 10, avg_ticket: 123.45, ad_spend: 520.1, ml_ad_spend: 20.1, shopee_ad_spend: 500, ml_tacos_pct: 3.25, shopee_tacos_pct: null }),
+    makeBrand({ brand: "lescent", label: "LESCENT", total_gmv: 0, orders: 0, avg_ticket: 99, ad_spend: null }),
+  ];
+  const csv = csvDoDetalhe(brands);
+  assert.ok(csv.startsWith("﻿"), "BOM para o Excel ler acentos");
+  const linhas = csv.slice(1).split("\r\n");
+  assert.equal(linhas[0], "Marca;Receita (R$);Pedidos;Ticket médio (R$);Investimento em Ads (R$);Ads Mercado Livre (R$);Ads Shopee (R$);TACOS Mercado Livre (%);TACOS Shopee (%)");
+  assert.equal(linhas[1], "KOKESHI;1234,50;10;123,45;520,10;20,10;500,00;3,25;");
+  // sem pedido: ticket vazio (nunca o 99 fantasma); sem Ads: vazio, nunca 0
+  assert.equal(linhas[2], "LESCENT;0,00;0;;;;;;");
+  assert.equal(linhas.length, 3);
+  // mesmo conteudo em todo KPI: nome nao leva o KPI; canal entra so' quando o filtro nao e' todos
+  assert.equal(nomeDoCsvDoDetalhe(["tiktok", "ml", "shopee"], "01/11/2026 – 30/11/2026"), "torre-gerencial-por-marca-01-11-2026-a-30-11-2026.csv");
+  assert.equal(nomeDoCsvDoDetalhe(["shopee"], "01/11/2026 – 30/11/2026"), "torre-gerencial-por-marca-shopee-01-11-2026-a-30-11-2026.csv");
+  assert.equal(nomeDoCsvDoDetalhe(["ml", "shopee"], "Hoje"), "torre-gerencial-por-marca-mercado-livre-shopee-hoje.csv");
+});
