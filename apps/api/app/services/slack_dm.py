@@ -193,6 +193,36 @@ def postar_no_canal_sem_repetir(
     return True
 
 
+def postar_ou_atualizar_cartao(
+    token: str,
+    canal: str,
+    texto: str,
+    chave: str,
+    *,
+    blocos: list[dict],
+    chamar: Chamador = _slack,
+) -> str:
+    """Cartão com botões no canal: posta se a `chave` não está no histórico recente; se está e ainda tem os
+    botões (ninguém clicou), troca o conteúdo pelo de agora, no mesmo lugar. Cartão já respondido fica como
+    está. Devolve "postou", "atualizou" ou "ja_tinha"."""
+    historico = chamar(token, "conversations.history", {
+        "channel": canal,
+        "limit": str(HISTORICO_ITENS_LIMITE),
+        "include_all_metadata": "true",
+    })
+    metadata = json.dumps({"event_type": EVENTO_METADATA, "event_payload": {"chave": chave}})
+    for m in historico.get("messages") or []:
+        if not _ja_tem_a_chave([m], chave):
+            continue
+        if not any(b.get("type") == "actions" for b in m.get("blocks") or []):
+            return "ja_tinha"
+        chamar(token, "chat.update", {"channel": canal, "ts": m["ts"], "text": texto,
+                                      "blocks": json.dumps(blocos), "metadata": metadata})
+        return "atualizou"
+    chamar(token, "chat.postMessage", _campos_do_post(canal, texto, blocos, metadata))
+    return "postou"
+
+
 # ---------------------------------------------------------------------------
 # Varios itens por mensagem, cada um com a sua chave (alertas criticos, report)
 # ---------------------------------------------------------------------------
