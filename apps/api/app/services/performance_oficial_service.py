@@ -111,9 +111,11 @@ SELECT DISTINCT ON (brand)
 _SQL_SHOPEE = """
 SELECT DISTINCT ON (brand)
        brand, captured_date, captured_at, overall_rating, fulfillment_failed,
-       listing_failed, custom_service_failed, penalty_points, ongoing_punishments
-  FROM {tabela}
- WHERE brand = ANY(:marcas)
+       listing_failed, custom_service_failed, penalty_points, ongoing_punishments,
+       penalty_points_antes
+  FROM (SELECT *, LAG(penalty_points) OVER (PARTITION BY brand ORDER BY captured_date) AS penalty_points_antes
+          FROM {tabela}
+         WHERE brand = ANY(:marcas)) t
  ORDER BY brand, captured_date DESC
 """
 SQL_SHOPEE = _SQL_SHOPEE.format(tabela=TABELA_SHOPEE)
@@ -342,6 +344,7 @@ def conta_shopee(linha: dict, metricas_linhas: list[dict], hoje: date) -> ContaO
         nivel=nivel, tom=tom, termometro=nota, termometro_max=4,
         resumo=("Todas as métricas dentro da meta" if fora == 0 else f"{fora} métrica(s) fora da meta"),
         destaques=destaques, metricas=metricas, avisos=[aviso] if aviso else [],
+        pontos_antes=_int(linha.get("penalty_points_antes")),
     )
 
 

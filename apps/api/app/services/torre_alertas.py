@@ -303,6 +303,12 @@ def sinais_da_conta(conta, canal: str = "mercadolivre") -> list[SinalSaude]:
         pontos = _destaque(conta, "Pontos de penalidade")
         if pontos not in (None, "0"):
             sinal(ATENCAO, "pontos", f"{pontos} ponto(s) de penalidade no trimestre.")
+        # subiu desde a foto anterior: critico (sai no cron de 15 min, uma vez por dia de foto)
+        antes = getattr(conta, "pontos_antes", None)
+        if pontos is not None and pontos.isdigit() and antes is not None and int(pontos) > antes:
+            punicao = ": acima de 3 a Shopee aplica punição." if int(pontos) > 3 else "."
+            sinal(CRITICO, "pontos_subiram",
+                  f"pontos de penalidade no trimestre subiram de {antes} para {pontos}{punicao}")
 
     for m in conta.metricas:
         if m.valor is None or m.meta is None or m.comparador is None:

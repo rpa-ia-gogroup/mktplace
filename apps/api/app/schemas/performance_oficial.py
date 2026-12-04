@@ -70,6 +70,8 @@ class ContaOficial(BaseModel):
     destaques: list[Destaque] = []
     metricas: list[MetricaOficial] = []
     avisos: list[str] = []
+    #: Shopee: pontos de penalidade da foto anterior (alerta quando sobem). None = sem foto anterior.
+    pontos_antes: Optional[int] = None
 
 
 class ContaSemFoto(BaseModel):
