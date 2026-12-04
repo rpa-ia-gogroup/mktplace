@@ -441,3 +441,12 @@ def test_aprovacao_na_rodada_da_hora_avisa_que_os_novos_tem_cartao():
     assert abertura.startswith("*Atualização das 10h* · os novos têm cartão para aprovar:")
     vazio = tae.Relatorio.model_validate(dict(CORPO, modo="aprovacao", desligar=[]))
     assert "hoje não tenho nada para desligar nem religar" in tae.mensagem(vazio).blocos[0]["text"]["text"]
+
+
+def test_cartao_mostra_os_dias_da_saida_somada_como_a_tabela():
+    """04/12 9h: o cartão do 40160 dizia "acaba em 5,0 dias" e a tabela "2,0 dias" (a soma, que decide)."""
+    kit = dict(PROPOSTA, skus=["40160"], cobertura=4.94,
+               motivo="saída somada do 20019 (avulso e kits) só cobre 2,0 dia(s): sai quem mais vende")
+    texto = tae.cartao(tae.Proposta.model_validate(kit)).blocos[0]["text"]["text"]
+    assert "acaba em 2,0 dias" in texto and "5,0" not in texto
+    assert "acaba em 0,6 dia" in tae.cartao(tae.Proposta.model_validate(PROPOSTA)).blocos[0]["text"]["text"]

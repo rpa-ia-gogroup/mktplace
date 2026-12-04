@@ -235,7 +235,7 @@ def _cod(s: str) -> str:
     return "`" + str(s).replace("|", "/").replace("`", "'") + "`"
 
 
-def _acaba_em(linha: Linha) -> Optional[float]:
+def _acaba_em(linha: "Linha | Proposta") -> Optional[float]:
     """Os dias que decidem: na saída somada é o número da soma (avulso + kits), não o do SKU sozinho."""
     somada = _SOMADA.search(linha.motivo)
     return float(somada.group(2).replace(",", ".")) if somada else linha.cobertura
@@ -503,8 +503,8 @@ def cartao(p: Proposta) -> sb.Mensagem:
     numeros = [f"estoque {_n(p.estoque)}"] if p.estoque is not None else []
     if p.x:
         numeros.append(f"vende ~{_n(p.x, 1 if p.x < 10 else 0)}/dia")
-    if p.cobertura is not None:
-        numeros.append(f"acaba em {_dias(p.cobertura)}")
+    if _acaba_em(p) is not None:   # o mesmo número da tabela: na saída somada, o da soma
+        numeros.append(f"acaba em {_dias(_acaba_em(p))}")
     if p.curva:
         numeros.append(f"curva {p.curva}")
     porque = f"\n_{p.motivo[:200]}_" if p.motivo else ""
