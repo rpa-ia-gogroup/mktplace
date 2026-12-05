@@ -235,7 +235,8 @@ def test_tabela_explica_kit_arrastado_saida_somada_e_o_que_nao_tocou():
     r = tae.Relatorio(dia="2026-12-03", modo="simulacao", desligar=[
         KIT, dict(LINHA, sku="KIT073", cobertura=3.05, motivo=somada),
         dict(LINHA, sku="20688", cobertura=2.4, motivo=somada), dict(LINHA, canal="shopee", sku="S1")],
-        nao_tocou=[dict(LINHA, canal="ml", sku="M1", motivo="pausado por outra pessoa: robô não religa")],
+        nao_tocou=[dict(LINHA, canal="ml", sku="M1", motivo="pausado por outra pessoa: robô não religa"),
+                   dict(LINHA, sku="K2", motivo="segue desligado pelo robô: " + somada)],
         demais=[dict(LINHA, sku="20688", nome="Ativador Cachos 500g", motivo="")])
     linhas = _tabela(r)
     assert linhas[0].startswith("| Situação | Canal | SKU |") and linhas[0].endswith("| Acaba em | Obs. |")
@@ -244,6 +245,8 @@ def test_tabela_explica_kit_arrastado_saida_somada_e_o_que_nao_tocou():
     assert "| 1,9 dia | acaba junto com o `20688` (Ativador Cachos 500g), que também sai avulso e em outros kits |" in por_sku["`KIT073`"]
     assert "| 1,9 dia | somando o que sai avulso e nos kits |" in por_sku["`20688`"]
     assert "| kit: sai junto com o `20563` |" in por_sku["`KIT069`"]
+    # não tocado pela saída somada: o passo segue na Obs. e o Acaba em mostra a soma
+    assert por_sku["`K2`"].endswith("| 1,9 dia | segue desligado pelo robô: acaba junto com o `20688` (Ativador Cachos 500g) |")
     assert por_sku["`S1`"].startswith("| 🔴 Desligaria | Shopee |")
     assert por_sku["`M1`"].startswith("| ✋ Não mexi | ML |") and "pausado por outra pessoa" in por_sku["`M1`"]
     assert linhas.index(por_sku["`KIT069`"]) > linhas.index(por_sku["`20688`"])   # kit arrastado no fim do canal
