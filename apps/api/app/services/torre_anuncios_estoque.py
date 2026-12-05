@@ -265,7 +265,8 @@ def _celulas(situacao: str, l: Linha, obs: str, com_canal: bool,
         obs = "kit: sai junto com o " + " e o ".join(comp(c.strip()) for c in cs.split(",") if c.strip())
     elif somada and situacao.startswith("✋"):   # não tocado: o passo é a notícia, a soma complementa
         passo = l.motivo[:somada.start()].rstrip(" :;") or "não mexi"
-        obs = f"{_celula(passo, 60)}: acaba junto com o {comp(somada.group(1))}"
+        obs = f"{_celula(passo, 60)}: " + ("somando o que sai avulso e nos kits" if somada.group(1) == l.sku
+                                           else f"acaba junto com o {comp(somada.group(1))}")
     elif somada:
         # "Acaba em" vem da soma (avulso + kits), não de Estoque ÷ Vende/dia da linha: dizer de onde
         obs = ("somando o que sai avulso e nos kits" if somada.group(1) == l.sku
