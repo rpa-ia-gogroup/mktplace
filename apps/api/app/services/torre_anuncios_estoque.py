@@ -259,8 +259,9 @@ def _celulas(situacao: str, l: Linha, obs: str, com_canal: bool) -> list[str]:
         comp = l.motivo[len("componente"):].split(" desligado")[0].strip() or "?"
         obs = f"kit: sai junto com o {_cod(comp)}"
     elif somada:
-        obs = "contando os kits que levam " + ("ele" if somada.group(1) == l.sku
-                                               else f"o {_cod(somada.group(1))}")
+        # "Acaba em" vem da soma (avulso + kits), não de Estoque ÷ Vende/dia da linha: dizer de onde
+        obs = ("somando o que sai avulso e nos kits" if somada.group(1) == l.sku
+               else f"acaba junto com o {_cod(somada.group(1))}, que também sai avulso e em outros kits")
     elif l.motivo and not l.motivo.startswith("cobertura"):   # não tocados: o motivo é a notícia
         obs = _celula(l.motivo, 90)
     return ([situacao] + ([CANAIS.get(l.canal, l.canal)] if com_canal else [])

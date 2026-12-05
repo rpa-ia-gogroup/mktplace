@@ -240,8 +240,8 @@ def test_tabela_explica_kit_arrastado_saida_somada_e_o_que_nao_tocou():
     assert linhas[0].startswith("| Situação | Canal | SKU |") and linhas[0].endswith("| Acaba em | Obs. |")
     por_sku = {l.split("|")[3].strip(): l for l in linhas[2:]}
     # a coluna mostra a conta que decide (avulso + kits), não a do SKU sozinho
-    assert "| 1,9 dia | contando os kits que levam o `20688` |" in por_sku["`KIT073`"]
-    assert "| 1,9 dia | contando os kits que levam ele |" in por_sku["`20688`"]
+    assert "| 1,9 dia | acaba junto com o `20688`, que também sai avulso e em outros kits |" in por_sku["`KIT073`"]
+    assert "| 1,9 dia | somando o que sai avulso e nos kits |" in por_sku["`20688`"]
     assert "| kit: sai junto com o `20563` |" in por_sku["`KIT069`"]
     assert por_sku["`S1`"].startswith("| 🔴 Desligaria | Shopee |")
     assert por_sku["`M1`"].startswith("| ✋ Não mexi | ML |") and "pausado por outra pessoa" in por_sku["`M1`"]
