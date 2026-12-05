@@ -266,11 +266,15 @@ def _celulas(situacao: str, l: Linha, obs: str, com_canal: bool,
         # colunas Estoque e Vende/dia mostram a mesma conta, senão o número não fecha para quem lê
         x, dura = somada.group(1), _acaba_em(l)
         base = l if x.upper() == l.sku.upper() else ref.get((l.marca, x.upper()))
-        if base and base.estoque is not None and dura:
+        trocou = bool(base and base.estoque is not None and dura)
+        if trocou:
             estoque, vende = _n(base.estoque), _n(base.estoque / dura)
-        conta = ("estoque e venda somando o avulso e os kits que levam ele" if base is l
-                 else f"estoque e venda do componente {comp(x)}, somando avulso e kits"
-                 + ("" if base else " (conta dele)"))
+        if base is l:
+            conta = ("estoque e venda somando o avulso e os kits que levam ele" if trocou
+                     else "somando o que sai avulso e nos kits")
+        else:   # sem a conta do componente as colunas seguem do SKU: a Obs. não pode dizer o contrário
+            conta = (f"estoque e venda do componente {comp(x)}, somando avulso e kits" if trocou
+                     else f"acaba junto com o {comp(x)}, que também sai avulso e em outros kits")
     if obs:
         obs = _celula(obs, 90)
     elif l.motivo.startswith("componente"):   # kit que cai junto com um componente
@@ -280,7 +284,7 @@ def _celulas(situacao: str, l: Linha, obs: str, com_canal: bool,
         passo = l.motivo[:somada.start()].rstrip(" :;") or "não mexi"
         obs = f"{_celula(passo, 60)}: {conta}"
     elif somada:
-        obs = conta + ("" if base is l else ": este é o que mais gasta")
+        obs = conta + (": este é o que mais gasta" if trocou and base is not l else "")
     elif l.motivo and not l.motivo.startswith("cobertura"):   # não tocados: o motivo é a notícia
         obs = _celula(l.motivo, 90)
     return ([situacao] + ([CANAIS.get(l.canal, l.canal)] if com_canal else [])
@@ -508,7 +512,7 @@ def montar_novidades(r: Relatorio) -> Optional[sb.Mensagem]:
                          + _bloco(":large_yellow_circle: Uma variação acabando (o anúncio segue no ar)", n.variacao_baixa)
                          + _bloco(":large_green_circle: Voltou a ter estoque", sem(n.saiu))
                          + _bloco(":raised_hand: Não mexi", n.nao_tocou, max_linhas=8))
-    em_tabela = tabela(so_isto, voltou=n.saiu, referencia=r.alertar + r.desligar + r.nao_tocou)   # números dos componentes
+    em_tabela = tabela(so_isto, voltou=n.saiu, referencia=r.alertar + r.desligar + r.nao_tocou + r.religar)   # números dos componentes
     return sb.Mensagem(texto=f"Robô de anúncios {r.dia:%d/%m}, atualização das {n.hora}h",
                        blocos=[abertura] + em_tabela if em_tabela else reserva, reserva=reserva)
 
