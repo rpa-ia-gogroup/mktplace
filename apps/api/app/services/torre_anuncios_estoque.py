@@ -251,34 +251,48 @@ def _acaba_em(linha: "Linha | Proposta") -> Optional[float]:
 
 
 def _celulas(situacao: str, l: Linha, obs: str, com_canal: bool,
-             nomes: Optional[dict[tuple[str, str], str]] = None) -> list[str]:
+             ref: Optional[dict[tuple[str, str], Linha]] = None) -> list[str]:
+    ref = ref or {}
+
     def comp(sku: str) -> str:   # código + nome do componente: só o código não diz qual produto é
-        nome = (nomes or {}).get((l.marca, sku.upper()))
-        return _cod(sku) + (f" ({_celula(nome, 40)})" if nome else "")
+        b = ref.get((l.marca, sku.upper()))
+        return _cod(sku) + (f" ({_celula(b.nome, 40)})" if b and b.nome else "")
 
     acaba = _dias(_acaba_em(l)) if _acaba_em(l) is not None else "–"
+    estoque, vende = _n(l.estoque), _n(l.x)
     somada = _SOMADA.search(l.motivo)
+    if somada:
+        # "Acaba em" é a conta do componente (estoque dele ÷ o que sai dele somando avulso e kits): as
+        # colunas Estoque e Vende/dia mostram a mesma conta, senão o número não fecha para quem lê
+        x, dura = somada.group(1), _acaba_em(l)
+        base = l if x.upper() == l.sku.upper() else ref.get((l.marca, x.upper()))
+        trocou = bool(base and base.estoque is not None and dura)
+        if trocou:
+            estoque, vende = _n(base.estoque), _n(base.estoque / dura)
+        if base is l:
+            conta = ("estoque e venda somando o avulso e os kits que levam ele" if trocou
+                     else "somando o que sai avulso e nos kits")
+        else:   # sem a conta do componente as colunas seguem do SKU: a Obs. não pode dizer o contrário
+            conta = (f"estoque e venda do componente {comp(x)}, somando avulso e kits" if trocou
+                     else f"acaba junto com o {comp(x)}, que também sai avulso e em outros kits")
     if obs:
         obs = _celula(obs, 90)
     elif l.motivo.startswith("componente"):   # kit que cai junto com um componente
         cs = l.motivo[len("componente"):].split(" desligado")[0].strip() or "?"   # pode ser "A, B"
         obs = "kit: sai junto com o " + " e o ".join(comp(c.strip()) for c in cs.split(",") if c.strip())
-    elif somada and situacao.startswith("✋"):   # não tocado: o passo é a notícia, a soma complementa
+    elif somada and situacao.startswith("✋"):   # não tocado: o passo é a notícia, a conta complementa
         passo = l.motivo[:somada.start()].rstrip(" :;") or "não mexi"
-        obs = f"{_celula(passo, 60)}: " + ("somando o que sai avulso e nos kits" if somada.group(1) == l.sku
-                                           else f"acaba junto com o {comp(somada.group(1))}")
+        obs = f"{_celula(passo, 60)}: {conta}"
     elif somada:
-        # "Acaba em" vem da soma (avulso + kits), não de Estoque ÷ Vende/dia da linha: dizer de onde
-        obs = ("somando o que sai avulso e nos kits" if somada.group(1) == l.sku
-               else f"acaba junto com o {comp(somada.group(1))}, que também sai avulso e em outros kits")
+        obs = conta + (": este é o que mais gasta" if trocou and base is not l else "")
     elif l.motivo and not l.motivo.startswith("cobertura"):   # não tocados: o motivo é a notícia
         obs = _celula(l.motivo, 90)
     return ([situacao] + ([CANAIS.get(l.canal, l.canal)] if com_canal else [])
             + [_cod(l.sku), _celula(l.nome or "–"), MARCAS.get(l.marca, l.marca),
-               _n(l.estoque), _n(l.x), acaba, obs])
+               estoque, vende, acaba, obs])
 
 
-def tabela(r: Relatorio, voltou: list[Linha] = ()) -> list[dict]:
+def tabela(r: Relatorio, voltou: list[Linha] = (), referencia: list[Linha] = ()) -> list[dict]:
     """As mesmas linhas do layout em tópicos, numa tabela só (o Slack não diz quantas cabem por
     mensagem): feito de verdade no topo, depois o plano por canal, por fim o que o robô não tocou.
     `voltou`: na rodada da hora, o que saiu do limite (e não foi religado nela)."""
@@ -319,10 +333,10 @@ def tabela(r: Relatorio, voltou: list[Linha] = ()) -> list[dict]:
     if not linhas:
         return []
     com_canal = len({l.canal for _, l, _ in linhas}) > 1
-    nomes = {(x.marca, x.sku.upper()): x.nome
-             for x in r.desligar + r.religar + r.alertar + r.variacao_baixa + r.nao_tocou + r.demais
-             + list(voltou) if x.nome}
-    corpo = [_celulas(situacao, l, obs, com_canal, nomes) for situacao, l, obs in linhas[:MAX_TABELA]]
+    todas = (list(referencia) + r.demais + r.alertar + r.variacao_baixa + r.nao_tocou + r.religar
+             + list(voltou) + r.desligar)
+    ref = {(x.marca, x.sku.upper()): x for x in sorted(todas, key=lambda x: bool(x.nome))}   # com nome vence
+    corpo = [_celulas(situacao, l, obs, com_canal, ref) for situacao, l, obs in linhas[:MAX_TABELA]]
     cab = (["Situação"] + (["Canal"] if com_canal else [])
            + ["SKU", "Produto", "Marca", "Estoque", "Vende/dia", "Acaba em", "Obs."])
     alinha = [":--"] * (len(cab) - 4) + ["--:", "--:", "--:", ":--"]
@@ -498,7 +512,7 @@ def montar_novidades(r: Relatorio) -> Optional[sb.Mensagem]:
                          + _bloco(":large_yellow_circle: Uma variação acabando (o anúncio segue no ar)", n.variacao_baixa)
                          + _bloco(":large_green_circle: Voltou a ter estoque", sem(n.saiu))
                          + _bloco(":raised_hand: Não mexi", n.nao_tocou, max_linhas=8))
-    em_tabela = tabela(so_isto, voltou=n.saiu)
+    em_tabela = tabela(so_isto, voltou=n.saiu, referencia=r.alertar + r.desligar + r.nao_tocou + r.religar)   # números dos componentes
     return sb.Mensagem(texto=f"Robô de anúncios {r.dia:%d/%m}, atualização das {n.hora}h",
                        blocos=[abertura] + em_tabela if em_tabela else reserva, reserva=reserva)
 

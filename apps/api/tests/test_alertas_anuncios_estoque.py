@@ -236,17 +236,20 @@ def test_tabela_explica_kit_arrastado_saida_somada_e_o_que_nao_tocou():
         KIT, dict(LINHA, sku="KIT073", cobertura=3.05, motivo=somada),
         dict(LINHA, sku="20688", cobertura=2.4, motivo=somada), dict(LINHA, canal="shopee", sku="S1")],
         nao_tocou=[dict(LINHA, canal="ml", sku="M1", motivo="pausado por outra pessoa: robô não religa"),
-                   dict(LINHA, sku="K2", motivo="segue desligado pelo robô: " + somada)],
+                   dict(LINHA, sku="K2", motivo="segue desligado pelo robô: " + somada),
+                   dict(LINHA, sku="K3", motivo="saída somada do ZZ9 (avulso e kits) só cobre 1,2 dia(s): sai quem mais vende")],
         demais=[dict(LINHA, sku="20688", nome="Ativador Cachos 500g", motivo="")])
     linhas = _tabela(r)
     assert linhas[0].startswith("| Situação | Canal | SKU |") and linhas[0].endswith("| Acaba em | Obs. |")
     por_sku = {l.split("|")[3].strip(): l for l in linhas[2:]}
     # a coluna mostra a conta que decide (avulso + kits), não a do SKU sozinho
-    assert "| 1,9 dia | acaba junto com o `20688` (Ativador Cachos 500g), que também sai avulso e em outros kits |" in por_sku["`KIT073`"]
-    assert "| 1,9 dia | somando o que sai avulso e nos kits |" in por_sku["`20688`"]
+    assert "| 1.643 | 865 | 1,9 dia | estoque e venda do componente `20688` (Ativador Cachos 500g), somando avulso e kits: este é o que mais gasta |" in por_sku["`KIT073`"]
+    assert "| 1.643 | 865 | 1,9 dia | estoque e venda somando o avulso e os kits que levam ele |" in por_sku["`20688`"]
     assert "| kit: sai junto com o `20563` |" in por_sku["`KIT069`"]
     # não tocado pela saída somada: o passo segue na Obs. e o Acaba em mostra a soma
-    assert por_sku["`K2`"].endswith("| 1,9 dia | segue desligado pelo robô: acaba junto com o `20688` (Ativador Cachos 500g) |")
+    assert por_sku["`K2`"].endswith("| 1.643 | 865 | 1,9 dia | segue desligado pelo robô: estoque e venda do componente `20688` (Ativador Cachos 500g), somando avulso e kits |")
+    # componente fora do relatório: colunas seguem do SKU e a Obs. não diz que são do componente
+    assert por_sku["`K3`"].endswith("| 1.643 | 898 | 1,2 dia | não mexi: acaba junto com o `ZZ9`, que também sai avulso e em outros kits |")
     assert por_sku["`S1`"].startswith("| 🔴 Desligaria | Shopee |")
     assert por_sku["`M1`"].startswith("| ✋ Não mexi | ML |") and "pausado por outra pessoa" in por_sku["`M1`"]
     assert linhas.index(por_sku["`KIT069`"]) > linhas.index(por_sku["`20688`"])   # kit arrastado no fim do canal
