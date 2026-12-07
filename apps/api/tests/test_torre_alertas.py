@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+
+import pytest
 from datetime import date, datetime, timezone
 
 from app.schemas.performance_oficial import ContaOficial, Destaque, MetricaOficial
@@ -173,17 +175,20 @@ class _DbTiktok:
         return R()
 
 
-def test_vencidos_tiktok_usa_os_recortes_da_tela(monkeypatch):
-    monkeypatch.setattr(ta.expedicao_service, "_tiktok_fotografia_velha", lambda p, a: False)
-    db = _DbTiktok([
-        _linha("apice", date(2026, 11, 4), True, 40, 0),
-        _linha("apice", date(2026, 10, 20), True, 99, 0),   # vencimento fora da janela
-        _linha("apice", date(2026, 11, 6), False, 0, 60),   # coorte aberta: so' no prazo
-        _linha("denavita", date(2026, 11, 4), True, 5, 0),  # sem conta no TikTok
-    ])
-    leitura = ta.ler_vencidos_tiktok(db, AGORA)
+def test_vencidos_tiktok_usa_o_mesmo_numero_do_cartao_da_tela():
+    # 07/12: o alerta lia a serie do LDR (930 "parados" da Black ja' coletados);
+    # a tela mostra os abertos: 48 de 17.843. Agora os dois leem os abertos.
+    def abrir(**kw):
+        return {"availability": "available", "brands": [
+            {"brand": "apice", "overdue": 40, "open": 100},
+            {"brand": "denavita", "overdue": 5, "open": 9},   # sem conta no TikTok
+        ]}
+    leitura = ta.ler_vencidos_tiktok(None, AGORA, abrir=abrir)
     (m,) = leitura.marcas
     assert (m.marca, m.vencidos, m.fila) == ("apice", 40, 100)
+    indisponivel = lambda **kw: {"availability": "unavailable", "brands": []}   # noqa: E731
+    with pytest.raises(RuntimeError):   # ausencia nunca vira "0 vencidos"
+        ta.ler_vencidos_tiktok(None, AGORA, abrir=indisponivel)
 
 
 def _leitura(*marcas, velha=False):
@@ -193,7 +198,7 @@ def _leitura(*marcas, velha=False):
 def test_vencidos_acima_de_3_porcento_vira_item_por_turno():
     (item,) = ta.itens_vencidos(_leitura(("apice", 1624, 3777), ("rituaria", 1, 400)), AGORA)
     assert item.chave == "vencidos:tiktokshop:2026-11-05:09"  # 14h UTC = 11h BRT
-    assert item.texto.startswith("TikTok Shop: 1.625 de 4.177 pedidos parados")
+    assert item.texto.startswith("TikTok Shop: 1.625 de 4.177 pedidos em aberto")
     assert "ÁPICE 1.624 (43,0%)" in item.texto and "RITUÁRIA" not in item.texto
 
 
@@ -214,7 +219,7 @@ def test_mensagem_criticos_vencidos_com_marcas_e_fila_detalhada():
     v = _leitura(("apice", 716, 2971), ("rituaria", 21, 500))
     m = ta.montar_mensagem_criticos([Item("vencidos:tiktokshop:d:09", "V1", v)], AGORA)
     (sec,) = [b for b in m.blocos if b["type"] == "section"]
-    assert "*737* de 3.471 pedidos parados" in sec["text"]["text"]
+    assert "*737* de 3.471 pedidos em aberto passaram do prazo" in sec["text"]["text"]
     assert ":red_circle: *ÁPICE*  24,1%" in sec["text"]["text"]
     assert ":red_circle: *RITUÁRIA*  4,2%" in sec["text"]["text"]
     assert sec["accessory"]["url"].endswith("/expedicao?channel=tiktokshop&visao=detalhe")
