@@ -181,11 +181,10 @@ def test_vencidos_tiktok_usa_o_mesmo_numero_do_cartao_da_tela():
     def abrir(**kw):
         return {"availability": "available", "brands": [
             {"brand": "apice", "overdue": 40, "open": 100},
-            {"brand": "denavita", "overdue": 5, "open": 9},   # sem conta no TikTok
+            {"brand": "denavita", "overdue": 5, "open": 9},   # a tela soma todas as marcas
         ], "hours_since_ingestion": kw.get("_h", 0.1)}
     leitura = ta.ler_vencidos_tiktok(None, AGORA, abrir=abrir)
-    (m,) = leitura.marcas
-    assert (m.marca, m.vencidos, m.fila) == ("apice", 40, 100) and not leitura.velha
+    assert (leitura.vencidos, leitura.fila) == (45, 109) and not leitura.velha
     # ingestao parada (ou sem medida): os vencidos sobem sozinhos, entao nao avisa
     for h in (5, None):
         assert ta.ler_vencidos_tiktok(None, AGORA, abrir=lambda **kw: abrir(_h=h)).velha

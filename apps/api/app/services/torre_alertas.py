@@ -415,7 +415,7 @@ def ler_vencidos_tiktok(db, agora: datetime, abrir: Callable[..., dict] = None) 
     if r.get("availability") != "available":
         raise RuntimeError(f"abertos do tiktok: {r.get('unavailable_reason') or r.get('availability')}")
     marcas = [VencidosMarca(str(b["brand"]).lower(), int(b["overdue"]), int(b["open"]))
-              for b in r.get("brands") or [] if str(b["brand"]).lower() in CONTAS_POR_CANAL["tiktokshop"]]
+              for b in r.get("brands") or []]   # as mesmas marcas da tela (Todas), total igual ao do cartão
     if not marcas:
         return None
     # ingestao parada congela os AWAITING_* e os vencidos sobem sozinhos: nao avisa (sem medida = velha)
