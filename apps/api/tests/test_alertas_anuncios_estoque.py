@@ -518,3 +518,13 @@ def test_voltou_a_ter_estoque_diz_o_canal_e_se_segue_desligado_no_tiktok():
     assert "*1 produto voltou a ter estoque* no ML" in abertura
     linha = next(l for l in tabela.split("\n") if "Voltou" in l)
     assert "o robô não liga nem desliga no ML" in linha and "no TikTok segue desligado" in linha
+
+
+def test_voltou_nao_diz_desligado_quando_o_tiktok_so_planeja_desligar():
+    # review #637: em aprovação, r.desligar é o plano e o anúncio segue no ar
+    r = tae.Relatorio(dia="2026-12-07", modo="aprovacao", desligar=[SAIU],
+                      novidades={"hora": 13, "saiu": [dict(SAIU, canal="shopee")]})
+    m = tae.mensagem(r)
+    assert "*1 produto voltou a ter estoque* na Shopee" in m.blocos[0]["text"]["text"]
+    linha = next(l for l in m.blocos[1]["text"].split("\n") if "Voltou" in l)
+    assert "na Shopee" in linha and "segue desligado" not in linha

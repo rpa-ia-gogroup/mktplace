@@ -292,11 +292,15 @@ def _celulas(situacao: str, l: Linha, obs: str, com_canal: bool,
                estoque, vende, acaba, obs])
 
 
+def _no(canal: str) -> str:
+    return ("na " if canal == "shopee" else "no ") + CANAIS.get(canal, canal)
+
+
 def _obs_voltou(l: Linha, desligados_tiktok: set) -> str:
     """07/12 (10125): "voltou" do ML lia como religado; diz o canal e se o TikTok segue desligado."""
     if l.canal == "tiktok":
         return ""
-    obs = f"o robô não liga nem desliga no {CANAIS.get(l.canal, l.canal)}"
+    obs = f"o robô não liga nem desliga {_no(l.canal)}"
     if (l.marca, l.sku.upper()) in desligados_tiktok:
         obs += "; no TikTok segue desligado"
     return obs
@@ -508,7 +512,7 @@ def montar_novidades(r: Relatorio) -> Optional[sb.Mensagem]:
     falhou = len(n.executado) - len(ok)
     entrou = len({(l.marca, l.canal, l.sku) for l in sem(n.desligar + n.variacao_baixa + n.nao_tocou)})
     voltou = len({(l.marca, l.canal, l.sku) for l in sem(n.saiu)})
-    onde = " no " + _junta([CANAIS.get(c, c) for c in dict.fromkeys(l.canal for l in sem(n.saiu))]) if voltou else ""
+    onde = " " + _junta([_no(c) for c in dict.fromkeys(l.canal for l in sem(n.saiu))]) if voltou else ""
     partes = [t for c, t in ((desl, f"desliguei *{_plural(desl, 'anúncio', 'anúncios')}*"),
                              (rel, f"religuei *{_plural(rel, 'anúncio', 'anúncios')}*"),
                              (falhou, f"{_plural(falhou, 'ação não deu', 'ações não deram')} certo"),
@@ -525,8 +529,11 @@ def montar_novidades(r: Relatorio) -> Optional[sb.Mensagem]:
                          + _bloco(":large_yellow_circle: Uma variação acabando (o anúncio segue no ar)", n.variacao_baixa)
                          + _bloco(":large_green_circle: Voltou a ter estoque", sem(n.saiu))
                          + _bloco(":raised_hand: Não mexi", n.nao_tocou, max_linhas=8))
-    desligados_tiktok = {(l.marca, l.sku.upper()) for l in r.nao_tocou + r.desligar
-                         if l.canal == "tiktok" and (l in r.desligar or l.motivo.startswith("segue desligado"))}
+    # o que está desligado de fato no TikTok (r.desligar é o plano: em aprovação o anúncio segue no ar)
+    desligados_tiktok = ({(e.marca, s.upper()) for e in r.executado + n.executado for s in e.skus
+                          if e.canal == "tiktok" and e.acao == "desligar" and e.resultado == "ok"}
+                         | {(l.marca, l.sku.upper()) for l in r.nao_tocou
+                            if l.canal == "tiktok" and "segue desligado" in l.motivo})
     em_tabela = tabela(so_isto, voltou=n.saiu, referencia=r.alertar + r.desligar + r.nao_tocou + r.religar,
                        desligados_tiktok=desligados_tiktok)   # números dos componentes
     return sb.Mensagem(texto=f"Robô de anúncios {r.dia:%d/%m}, atualização das {n.hora}h",
