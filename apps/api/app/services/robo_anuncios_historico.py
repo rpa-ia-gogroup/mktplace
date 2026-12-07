@@ -17,7 +17,7 @@ from app.services.torre_anuncios_estoque import Relatorio
 
 MAX_DIAS = 31
 #: `demais` = os outros produtos do TikTok (fora de qualquer lista): existe para a busca por produto
-SECOES = ("desligar", "religar", "alertar", "variacao_baixa", "nao_tocou", "demais")
+SECOES = ("desligar", "religar", "alertar", "variacao_baixa", "nao_tocou", "demais", "zerar_proprio", "devolver_proprio")
 MAX_TERMOS = 10
 
 SQL_GRAVAR = """

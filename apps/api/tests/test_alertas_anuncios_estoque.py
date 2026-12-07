@@ -528,3 +528,19 @@ def test_voltou_nao_diz_desligado_quando_o_tiktok_so_planeja_desligar():
     assert "*1 produto voltou a ter estoque* na Shopee" in m.blocos[0]["text"]["text"]
     linha = next(l for l in m.blocos[1]["text"].split("\n") if "Voltou" in l)
     assert "na Shopee" in linha and "segue desligado" not in linha
+
+
+def test_zerar_e_devolver_o_proprio_do_full_aparecem_na_tabela_e_na_rodada_da_hora():
+    # airflow #3211: anúncio do Full (kokeshi) deixa de ser "não mexi" e vira zerar/devolver o próprio
+    zera = dict(LINHA, marca="kokeshi", canal="shopee", sku="KS06002",
+                motivo="zeraria o estoque próprio (o Full segue vendendo): cobertura abaixo de 1,5 dias")
+    volta = dict(zera, canal="ml", sku="40148", motivo="estoque voltou: devolveria o estoque próprio")
+    r = tae.Relatorio(dia="2026-12-07", modo="real", zerar_proprio=[zera], devolver_proprio=[volta])
+    tabela = tae.mensagem(r).blocos[1]["text"]
+    assert "| 🟠 Zeraria o próprio (Full segue) | Shopee | `KS06002` |" in tabela
+    assert "| 🟢 Devolveria o próprio | ML | `40148` |" in tabela
+    assert tae.recorte(r, "shopee").zerar_proprio and not tae.recorte(r, "tiktok").zerar_proprio
+    hora = r.model_copy(update={"novidades": tae.Novidades(hora=14, zerar_proprio=[zera])})
+    m = tae.mensagem(hora)
+    assert "*1 produto entrou no limite*" in m.blocos[0]["text"]["text"]
+    assert "Zeraria o próprio" in m.blocos[1]["text"]
