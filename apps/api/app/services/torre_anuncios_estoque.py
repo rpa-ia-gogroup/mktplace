@@ -592,7 +592,7 @@ def _por_que(p: Proposta) -> list[str]:
     if p.cobertura is None:
         return [f"_{p.motivo[:200]}_"] if p.motivo else []
     regua = _REGUA.search(p.motivo)
-    tiro = (f" (tiro do ar abaixo de {regua.group(1)} dias" + (f" na curva {p.curva}" if p.curva else "") + ")"
+    tiro = (f" (tiro do ar abaixo de {regua.group(1).replace('.', ',')} dias" + (f" na curva {p.curva}" if p.curva else "") + ")"
             if regua else "")
     return [f"Porque o estoque dura só *{_dias(p.cobertura)}* nesse ritmo de vendas{tiro}.",
             f"> :package: estoque: *{_n(p.estoque)}*", f"> :shopping_trolley: vende *{_vende(p.x)}*"]
