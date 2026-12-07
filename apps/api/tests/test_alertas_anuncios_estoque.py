@@ -506,3 +506,15 @@ def test_cartao_reenviado_sem_clique_e_refeito_no_lugar_e_o_respondido_fica():
     assert chamadas[-1][0] == "conversations.history"   # o já respondido fica como está
     assert slack_dm.postar_ou_atualizar_cartao("t", "C1", "x", "c", blocos=novo, chamar=chamar) == "postou"
     assert chamadas[-1][0] == "chat.postMessage"
+
+
+def test_voltou_a_ter_estoque_diz_o_canal_e_se_segue_desligado_no_tiktok():
+    # 07/12 (10125): "voltou" era do ML; no TikTok seguia desligado e parecia religado
+    seguiu = dict(SAIU, motivo="segue desligado pelo robô: cobertura abaixo de 2 dias", cobertura=0.11)
+    r = tae.Relatorio(dia="2026-12-07", modo="real", nao_tocou=[seguiu],
+                      novidades={"hora": 13, "saiu": [dict(SAIU, canal="ml")]})
+    m = tae.mensagem(r)
+    abertura, tabela = m.blocos[0]["text"]["text"], m.blocos[1]["text"]
+    assert "*1 produto voltou a ter estoque* no ML" in abertura
+    linha = next(l for l in tabela.split("\n") if "Voltou" in l)
+    assert "o robô não liga nem desliga no ML" in linha and "no TikTok segue desligado" in linha

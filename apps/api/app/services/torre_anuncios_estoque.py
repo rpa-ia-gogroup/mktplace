@@ -292,7 +292,18 @@ def _celulas(situacao: str, l: Linha, obs: str, com_canal: bool,
                estoque, vende, acaba, obs])
 
 
-def tabela(r: Relatorio, voltou: list[Linha] = (), referencia: list[Linha] = ()) -> list[dict]:
+def _obs_voltou(l: Linha, desligados_tiktok: set) -> str:
+    """07/12 (10125): "voltou" do ML lia como religado; diz o canal e se o TikTok segue desligado."""
+    if l.canal == "tiktok":
+        return ""
+    obs = f"o robô não liga nem desliga no {CANAIS.get(l.canal, l.canal)}"
+    if (l.marca, l.sku.upper()) in desligados_tiktok:
+        obs += "; no TikTok segue desligado"
+    return obs
+
+
+def tabela(r: Relatorio, voltou: list[Linha] = (), referencia: list[Linha] = (),
+           desligados_tiktok: set = frozenset()) -> list[dict]:
     """As mesmas linhas do layout em tópicos, numa tabela só (o Slack não diz quantas cabem por
     mensagem): feito de verdade no topo, depois o plano por canal, por fim o que o robô não tocou.
     `voltou`: na rodada da hora, o que saiu do limite (e não foi religado nela)."""
@@ -328,7 +339,8 @@ def tabela(r: Relatorio, voltou: list[Linha] = (), referencia: list[Linha] = ())
             # quem acaba primeiro no topo (pelo número que a coluna mostra), kits arrastados no fim
             do_canal.sort(key=lambda l: (l.motivo.startswith("componente"), _acaba_em(l) or 0))
             linhas += [(situacao, l, "") for l in do_canal]
-    linhas += [("🟢 Voltou a ter estoque", l, "") for l in voltou if (l.marca, l.canal, l.sku) not in feitos]
+    linhas += [("🟢 Voltou a ter estoque", l, _obs_voltou(l, desligados_tiktok))
+               for l in voltou if (l.marca, l.canal, l.sku) not in feitos]
     linhas += [("✋ Não mexi", l, "") for l in r.nao_tocou]
     if not linhas:
         return []
@@ -496,11 +508,12 @@ def montar_novidades(r: Relatorio) -> Optional[sb.Mensagem]:
     falhou = len(n.executado) - len(ok)
     entrou = len({(l.marca, l.canal, l.sku) for l in sem(n.desligar + n.variacao_baixa + n.nao_tocou)})
     voltou = len({(l.marca, l.canal, l.sku) for l in sem(n.saiu)})
+    onde = " no " + _junta([CANAIS.get(c, c) for c in dict.fromkeys(l.canal for l in sem(n.saiu))]) if voltou else ""
     partes = [t for c, t in ((desl, f"desliguei *{_plural(desl, 'anúncio', 'anúncios')}*"),
                              (rel, f"religuei *{_plural(rel, 'anúncio', 'anúncios')}*"),
                              (falhou, f"{_plural(falhou, 'ação não deu', 'ações não deram')} certo"),
                              (entrou, f"*{_plural(entrou, 'produto entrou', 'produtos entraram')} no limite*"),
-                             (voltou, f"*{_plural(voltou, 'produto voltou', 'produtos voltaram')} a ter estoque*"))
+                             (voltou, f"*{_plural(voltou, 'produto voltou', 'produtos voltaram')} a ter estoque*{onde}"))
               if c]
     if not partes:
         return None
@@ -512,7 +525,10 @@ def montar_novidades(r: Relatorio) -> Optional[sb.Mensagem]:
                          + _bloco(":large_yellow_circle: Uma variação acabando (o anúncio segue no ar)", n.variacao_baixa)
                          + _bloco(":large_green_circle: Voltou a ter estoque", sem(n.saiu))
                          + _bloco(":raised_hand: Não mexi", n.nao_tocou, max_linhas=8))
-    em_tabela = tabela(so_isto, voltou=n.saiu, referencia=r.alertar + r.desligar + r.nao_tocou + r.religar)   # números dos componentes
+    desligados_tiktok = {(l.marca, l.sku.upper()) for l in r.nao_tocou + r.desligar
+                         if l.canal == "tiktok" and (l in r.desligar or l.motivo.startswith("segue desligado"))}
+    em_tabela = tabela(so_isto, voltou=n.saiu, referencia=r.alertar + r.desligar + r.nao_tocou + r.religar,
+                       desligados_tiktok=desligados_tiktok)   # números dos componentes
     return sb.Mensagem(texto=f"Robô de anúncios {r.dia:%d/%m}, atualização das {n.hora}h",
                        blocos=[abertura] + em_tabela if em_tabela else reserva, reserva=reserva)
 
