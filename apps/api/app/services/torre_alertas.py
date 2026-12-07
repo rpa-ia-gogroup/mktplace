@@ -402,6 +402,10 @@ class LeituraVencidos:
         return self.vencidos / self.fila if self.fila > 0 else None
 
 
+#: pedidos do TikTok entram de 5 em 5 min; mais que isso sem nada novo = fonte parada
+HORAS_INGESTAO_VELHA = 2
+
+
 def ler_vencidos_tiktok(db, agora: datetime, abrir: Callable[..., dict] = None) -> Optional[LeituraVencidos]:
     """Vencidos / em aberto por marca: os MESMOS numeros do cartao "Vencidos" da
     /expedicao/tiktok (fotografia dos abertos). 07/12: a serie do LDR contava
@@ -414,7 +418,10 @@ def ler_vencidos_tiktok(db, agora: datetime, abrir: Callable[..., dict] = None) 
               for b in r.get("brands") or [] if str(b["brand"]).lower() in CONTAS_POR_CANAL["tiktokshop"]]
     if not marcas:
         return None
-    return LeituraVencidos("tiktokshop", agora, sorted(marcas, key=lambda m: m.marca))
+    # ingestao parada congela os AWAITING_* e os vencidos sobem sozinhos: nao avisa (sem medida = velha)
+    horas = r.get("hours_since_ingestion")
+    velha = horas is None or horas > HORAS_INGESTAO_VELHA
+    return LeituraVencidos("tiktokshop", agora, sorted(marcas, key=lambda m: m.marca), velha)
 
 
 def turno(agora: datetime) -> str:

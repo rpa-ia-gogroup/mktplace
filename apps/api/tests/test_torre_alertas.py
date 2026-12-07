@@ -182,10 +182,13 @@ def test_vencidos_tiktok_usa_o_mesmo_numero_do_cartao_da_tela():
         return {"availability": "available", "brands": [
             {"brand": "apice", "overdue": 40, "open": 100},
             {"brand": "denavita", "overdue": 5, "open": 9},   # sem conta no TikTok
-        ]}
+        ], "hours_since_ingestion": kw.get("_h", 0.1)}
     leitura = ta.ler_vencidos_tiktok(None, AGORA, abrir=abrir)
     (m,) = leitura.marcas
-    assert (m.marca, m.vencidos, m.fila) == ("apice", 40, 100)
+    assert (m.marca, m.vencidos, m.fila) == ("apice", 40, 100) and not leitura.velha
+    # ingestao parada (ou sem medida): os vencidos sobem sozinhos, entao nao avisa
+    for h in (5, None):
+        assert ta.ler_vencidos_tiktok(None, AGORA, abrir=lambda **kw: abrir(_h=h)).velha
     indisponivel = lambda **kw: {"availability": "unavailable", "brands": []}   # noqa: E731
     with pytest.raises(RuntimeError):   # ausencia nunca vira "0 vencidos"
         ta.ler_vencidos_tiktok(None, AGORA, abrir=indisponivel)
