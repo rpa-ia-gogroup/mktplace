@@ -32,6 +32,7 @@ from sqlalchemy import text
 from app.services import expedicao_service
 from app.services import expedicao_shopee_ldr_service as shopee_ldr
 from app.services import expedicao_tiktok_service as tiktok
+from app.services import expedicao_tiktok_abertos_service as tiktok_abertos
 from app.services.canal_preposicao import do_canal, no_canal
 from app.services import ml_ldr_service as ml_ldr
 from app.services import performance_oficial_service as perf_oficial
@@ -361,10 +362,9 @@ def itens_saude_criticos(leitura: LeituraSaude) -> list[Item]:
 # ---------------------------------------------------------------------------
 # A4 - vencidos parados no TikTok (coleta)
 # ---------------------------------------------------------------------------
-# O A1 cobre a fila da Shopee. O TikTok nao tem fila fotografada: a mesma
-# pergunta ("quanto do que esta' parado ja' passou do prazo?") sai da serie
-# diaria, somando os pendentes de coleta de todas as datas de pagamento que a
-# /expedicao/tiktok le. O Mercado Livre fica de fora enquanto a TRAVA de
+# O A1 cobre a fila da Shopee. No TikTok a mesma pergunta ("quanto do que esta'
+# em aberto ja' passou do prazo?") sai da fotografia dos abertos, a mesma do
+# cartao "Vencidos" da /expedicao/tiktok (desde 07/12; antes, a serie do LDR). O Mercado Livre fica de fora enquanto a TRAVA de
 # `expedicao_service.prazo_publicado` estiver ligada: hoje ele marcaria como
 # vencido o envio ja' coletado.
 #
@@ -402,34 +402,26 @@ class LeituraVencidos:
         return self.vencidos / self.fila if self.fila > 0 else None
 
 
-def ler_vencidos_tiktok(db, agora: datetime) -> Optional[LeituraVencidos]:
-    """Pendentes de coleta por marca. `None` sem tabela ou sem linhas."""
-    if not tiktok._tabela_existe(db):
+#: pedidos do TikTok entram de 5 em 5 min; mais que isso sem nada novo = fonte parada
+HORAS_INGESTAO_VELHA = 2
+
+
+def ler_vencidos_tiktok(db, agora: datetime, abrir: Callable[..., dict] = None) -> Optional[LeituraVencidos]:
+    """Vencidos / em aberto por marca: os MESMOS numeros do cartao "Vencidos" da
+    /expedicao/tiktok (fotografia dos abertos). 07/12: a serie do LDR contava
+    ~880 pedidos da Black ja' coletados como parados (930 contra 48 da tela).
+    `None` sem marcas; fonte fora do ar levanta (vira "indisponivel", nunca 0)."""
+    r = (abrir or tiktok_abertos.obter_abertos)(agora=agora)
+    if r.get("availability") != "available":
+        raise RuntimeError(f"abertos do tiktok: {r.get('unavailable_reason') or r.get('availability')}")
+    marcas = [VencidosMarca(str(b["brand"]).lower(), int(b["overdue"]), int(b["open"]))
+              for b in r.get("brands") or []]   # as mesmas marcas da tela (Todas), total igual ao do cartão
+    if not marcas:
         return None
-    hoje = tiktok._hoje_brt(agora)
-    desde = hoje - timedelta(days=DIAS_LDR + tiktok.FOLGA_PAGAMENTO_DIAS)
-    linhas = db.execute(text(tiktok.SERIE_SQL),
-                        {"canal": tiktok.CANAL, "desde": desde, "ate": hoje}).mappings().all()
-    if not linhas:
-        return None
-    # Mesmos recortes da tela: vencidos = pendentes vencidos dos vencimentos
-    # MADUROS da janela ("N pedidos passaram do prazo e ainda nao foram
-    # registrados"); no prazo = pendentes das coortes ainda abertas.
-    desde_venc = hoje - timedelta(days=DIAS_LDR)
-    soma: dict[str, list[int]] = {}
-    for x in linhas:
-        a = soma.setdefault(str(x["brand"]).lower(), [0, 0])
-        if not tiktok._madura(x, "coleta"):
-            a[1] += tiktok._pend_no_prazo(x, "coleta")
-        elif desde_venc <= tiktok._deadline(x, "coleta") <= hoje:
-            venc = tiktok._pend_vencidos(x, "coleta")
-            a[0] += venc
-            a[1] += venc
-    publicado = max(x["effective_at"] for x in linhas)
-    marcas = [VencidosMarca(m, v, f) for m, (v, f) in sorted(soma.items())
-              if m in CONTAS_POR_CANAL["tiktokshop"]]
-    return LeituraVencidos("tiktokshop", publicado, marcas,
-                           expedicao_service._tiktok_fotografia_velha(publicado, agora))
+    # ingestao parada congela os AWAITING_* e os vencidos sobem sozinhos: nao avisa (sem medida = velha)
+    horas = r.get("hours_since_ingestion")
+    velha = horas is None or horas > HORAS_INGESTAO_VELHA
+    return LeituraVencidos("tiktokshop", agora, sorted(marcas, key=lambda m: m.marca), velha)
 
 
 def turno(agora: datetime) -> str:
@@ -446,8 +438,8 @@ def itens_vencidos(leitura: Optional[LeituraVencidos], agora: datetime) -> list[
     if f is None or f <= LIMIAR_VENCIDOS:
         return []
     canal = ROTULO_CANAL[leitura.canal]
-    texto = (f"{canal}: {inteiro(leitura.vencidos)} de {inteiro(leitura.fila)} pedidos parados "
-             f"passaram do prazo de coleta ({pct(f)}; limite {LIMIAR_VENCIDOS:.0%})")
+    texto = (f"{canal}: {inteiro(leitura.vencidos)} de {inteiro(leitura.fila)} pedidos em aberto "
+             f"passaram do prazo ({pct(f)}; limite {LIMIAR_VENCIDOS:.0%})")
     acima = sorted((m for m in leitura.marcas
                     if m.fila >= BASE_MINIMA and (m.fracao or 0) > LIMIAR_VENCIDOS),
                    key=lambda m: m.vencidos, reverse=True)
@@ -512,9 +504,9 @@ def _bloco_ldr(canal: str, celulas: list[CelulaLdr]) -> dict:
 
 def _bloco_vencidos(v: "LeituraVencidos") -> list[dict]:
     canal = ROTULO_CANAL[v.canal]
-    linhas = [f"{sb.EMOJI_CANAL[v.canal]} *Pedidos vencidos parados · {canal}*",
-              f"*{inteiro(v.vencidos)}* de {inteiro(v.fila)} pedidos parados passaram do prazo de "
-              f"coleta: *{pct(v.fracao or 0)}* _(limite {LIMIAR_VENCIDOS:.0%})_"]
+    linhas = [f"{sb.EMOJI_CANAL[v.canal]} *Pedidos vencidos · {canal}*",
+              f"*{inteiro(v.vencidos)}* de {inteiro(v.fila)} pedidos em aberto passaram do prazo: "
+              f"*{pct(v.fracao or 0)}* _(limite {LIMIAR_VENCIDOS:.0%})_"]
     marcas = sorted((m for m in v.marcas if m.fila >= BASE_MINIMA and m.vencidos > 0),
                     key=lambda m: m.fracao or 0, reverse=True)
     for m in marcas:
@@ -537,7 +529,7 @@ def _resumo_criticos(ldr: list[CelulaLdr], vencidos: list["LeituraVencidos"], sa
     if ldr:
         partes.append(f"LDR acima do teto em {len(ldr)} conta{'s' if len(ldr) != 1 else ''}")
     for v in vencidos:
-        partes.append(f"{pct(v.fracao or 0)} dos pedidos parados vencidos {NO_CANAL[v.canal]}")
+        partes.append(f"{pct(v.fracao or 0)} dos pedidos em aberto vencidos {NO_CANAL[v.canal]}")
     if saude:
         partes.append(f"{saude} {'sinal' if saude == 1 else 'sinais'} na performance oficial")
     return " · ".join(partes) or "alerta crítico"

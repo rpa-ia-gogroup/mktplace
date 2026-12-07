@@ -185,7 +185,13 @@ SELECT brand,
        COUNT(*) FILTER (WHERE acima_48h AND etapa <> 'retido')          AS acima_48h,
        COUNT(*) FILTER (WHERE acima_48h AND etapa = 'despacho')         AS acima_48h_despacho,
        COUNT(*) FILTER (WHERE acima_48h AND etapa = 'coleta')           AS acima_48h_coleta,
-       MIN(paid_at) FILTER (WHERE etapa <> 'retido')                    AS mais_antigo_em
+       MIN(paid_at) FILTER (WHERE etapa <> 'retido')                    AS mais_antigo_em,
+       -- frescor da ingestao (o log vem no mesmo DAG de 5 em 5 min; indice em detected_at).
+       -- detected_at e' timestamp SEM fuso gravado em UTC; a sessao de leitura pode ser
+       -- America/Fortaleza (medido 07/12 pelo proxy), entao o now() vai para UTC explicito
+       (SELECT EXTRACT(EPOCH FROM (now() AT TIME ZONE 'UTC') - max(l.detected_at)) / 3600
+          FROM raw.tiktok_shop_order_status_log l
+         WHERE l.detected_at >= now() - interval '3 days')            AS horas_sem_ingestao
   FROM c
  GROUP BY brand
 """
@@ -325,7 +331,9 @@ def _parametros(agora_brt: datetime, marcas: list[str]) -> tuple[dict[str, Any],
         "marcas_fora": list(MARCAS_FORA_DO_ESCOPO),
         "hoje": hoje,
         "proximo": proximo_dia_util(hoje),
-        "corte_48h": (agora_brt - timedelta(hours=LIMITE_IDADE_H)).strftime("%Y-%m-%d %H:%M:%S"),
+        # em degraus de 10 min: a chave do cache (10 min) se repete e tela e alerta dividem a consulta
+        "corte_48h": (agora_brt.replace(minute=agora_brt.minute // 10 * 10, second=0, microsecond=0)
+                      - timedelta(hours=LIMITE_IDADE_H)).strftime("%Y-%m-%d %H:%M:%S"),
     }
     filtro_marca = ""
     if marcas:
@@ -394,8 +402,12 @@ def obter_abertos(
             mais_antigo = antigo
         marcas_out.append(item)
     marcas_out.sort(key=lambda x: (-x["overdue"], -x["open"], x["brand"]))
+    # negativo = fuso trocado em alguma ponta: sem medida (o A4 trata como velha)
+    horas = [float(r["horas_sem_ingestao"]) for r in linhas
+             if r.get("horas_sem_ingestao") is not None and float(r["horas_sem_ingestao"]) >= 0]
     saida = {**base, "availability": "available", "totals": totais, "brands": marcas_out,
-             "oldest_paid_at": _iso(mais_antigo)}
+             "oldest_paid_at": _iso(mais_antigo),
+             "hours_since_ingestion": round(horas[0], 2) if horas else None}
 
     if not lista:
         return saida

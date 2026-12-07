@@ -16,7 +16,7 @@ e o envio pula quem já recebeu aquela chave (ver `app/services/slack_dm.py`).
 | A1 | Vencidos da Shopee acima de 3% da fila | na hora; lembra às 9h, 13h e 17h; avisa quando volta | `POST /api/v1/alertas/expedicao-vencidos` | `*/15 * * * *` |
 | A2 | LDR acima do teto (qualquer marca × canal) | na hora, no máximo 1 vez por dia por conta | `POST /api/v1/alertas/criticos` | `*/15 * * * *` |
 | A3 | Performance oficial crítica (todas as marcas; Mercado Livre e Shopee) | na hora, 1 vez por fotografia diária | `POST /api/v1/alertas/criticos` | `*/15 * * * *` |
-| A4 | TikTok: pedidos vencidos parados acima de 3% dos pendentes | na hora; de novo às 9h, 13h e 17h enquanto continuar acima | `POST /api/v1/alertas/criticos` | `*/15 * * * *` |
+| A4 | TikTok: pedidos vencidos acima de 3% dos em aberto (mesmo número da tela) | na hora; de novo às 9h, 13h e 17h enquanto continuar acima | `POST /api/v1/alertas/criticos` | `*/15 * * * *` |
 | A5 | Vencem hoje: quantos pedidos têm prazo hoje, por canal, etapa e marca | todo dia às 9h | `POST /api/v1/alertas/expedicao-dia?momento=manha` | `0 12 * * *` |
 | A6 | Corte da coleta: o que vence hoje e ainda não saiu | todo dia às 15h30 | `POST /api/v1/alertas/expedicao-dia?momento=corte` | `30 18 * * *` |
 | R1 | Report diário: GMV de ontem, avanços e problemas | todo dia às 8h (Brasília) | `POST /api/v1/alertas/report-diario` | `0 11 * * *` |
@@ -71,21 +71,20 @@ marcas** de cada canal em `CANAIS_SAUDE` (`app/services/torre_alertas.py`).
 
 A LDR de todas as marcas nos 3 canais já entra pela A2.
 
-## A4 — Vencidos parados no TikTok
+## A4 — Vencidos no TikTok
 
-O mesmo raciocínio do A1, para o TikTok Shop. Que parte do que está parado já
-passou do prazo de coleta? O TikTok não tem fila fotografada como a Shopee, então
-a conta sai da série diária (`marts.expedicao_tiktok_dispatch_daily`), com os
-mesmos recortes da tela `/expedicao/tiktok`:
+O mesmo raciocínio do A1, para o TikTok Shop: que parte do que está em aberto já
+passou do prazo? Desde 07/12/2026 a conta sai da fotografia dos pedidos em aberto
+(`expedicao_tiktok_abertos_service.obter_abertos`), a mesma do cartão "Vencidos" da
+tela `/expedicao/tiktok`. Antes ela vinha da série do LDR, que contava ~880 pedidos
+da Black já coletados (sem data de coleta) como parados: 930 no alerta contra 48 na tela.
 
-* **vencidos:** pendentes de coleta vencidos dos vencimentos maduros dos últimos
-  7 dias. É o mesmo número de "N pedido(s) passaram do prazo e ainda não foram
-  registrados";
-* **parados:** os vencidos mais os pendentes ainda no prazo.
+* **vencidos:** pedidos em aberto que passaram do prazo (envio ou coleta);
+* **em aberto:** todos os pedidos ainda não coletados.
 
-* **Crítico (DM):** vencidos acima de **3%** dos parados (o mesmo limite do A1),
+* **Crítico (DM):** vencidos acima de **3%** dos em aberto (o mesmo limite do A1),
   com base de pelo menos 30 pedidos. A DM lista as marcas acima do limite.
-* Publicação velha (a mesma regra `fotografia_velha` da tela) não avisa.
+* Fonte fora do ar: o alerta diz "indisponível", nunca "0 vencidos".
 * Chave: `vencidos:tiktokshop:<dia>:<turno>`, com turno `00`, `09`, `13` ou `17`
   (Brasília). Enquanto continuar acima, avisa no máximo 4 vezes por dia.
 * O prazo é **reconstruído** pela regra de 2 dias úteis, não é o SLA oficial do
