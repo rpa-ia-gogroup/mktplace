@@ -11,7 +11,7 @@ const num = z.number().finite();
 export const ROBO_CANAIS = ["ml", "shopee", "tiktok"] as const;
 export const ROBO_MODOS = ["simulacao", "lista", "real"] as const;
 /** `demais` = os outros produtos do TikTok, fora de qualquer lista (cobertura ok, zerado, sem base). */
-export const ROBO_SECOES = ["desligar", "religar", "alertar", "variacao_baixa", "nao_tocou", "demais"] as const;
+export const ROBO_SECOES = ["desligar", "religar", "alertar", "variacao_baixa", "nao_tocou", "demais", "zerar_proprio", "devolver_proprio"] as const;
 
 const linha = z.object({
   marca: z.string(),
@@ -54,8 +54,8 @@ export const roboAnunciosContract = z.object({
       modo: z.enum(ROBO_MODOS),
       recebido_em: optStr,
       // `demais` com padrao: a API de antes desta secao (janela de deploy) nao a manda.
-      contagens: porSecao(num).extend({ demais: num.default(0), zerados: num, sem_base: num, ok: num }),
-      linhas: porSecao(z.array(linha)).extend({ demais: z.array(linha).default([]) }),
+      contagens: porSecao(num).extend({ demais: num.default(0), zerar_proprio: num.default(0), devolver_proprio: num.default(0), zerados: num, sem_base: num, ok: num }),
+      linhas: porSecao(z.array(linha)).extend({ demais: z.array(linha).default([]), zerar_proprio: z.array(linha).default([]), devolver_proprio: z.array(linha).default([]) }),
       cortadas: z.record(z.string(), num).nullish(),
       avisos: z.array(z.string()),
       executado: z.array(execucao).nullish(),

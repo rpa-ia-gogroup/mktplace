@@ -291,7 +291,9 @@ def _celulas(situacao: str, l: Linha, obs: str, com_canal: bool,
     elif somada:
         obs = conta + (": este é o que mais gasta" if trocou and base is not l else "")
     elif l.motivo and not l.motivo.startswith("cobertura"):   # não tocados: o motivo é a notícia
-        obs = _celula(l.motivo, 90)
+        # zerar o próprio: a Situação já diz o passo; a Obs. fica só com a regra
+        m = l.motivo.split(": ", 1)[-1] if l.motivo.startswith("zeraria o estoque próprio") else l.motivo
+        obs = "" if m.startswith("cobertura") else _celula(m, 90)
     return ([situacao] + ([CANAIS.get(l.canal, l.canal)] if com_canal else [])
             + [_cod(l.sku), _celula(l.nome or "–"), MARCAS.get(l.marca, l.marca),
                estoque, vende, acaba, obs])
@@ -485,6 +487,8 @@ def montar(r: Relatorio) -> sb.Mensagem:
     if r.nao_tocou:
         blocos.append(sb.divisor())
         blocos += _bloco(":raised_hand: Não mexi", r.nao_tocou, max_linhas=8)
+    blocos += _bloco(":large_orange_circle: Zeraria o próprio (Full segue)", r.zerar_proprio)
+    blocos += _bloco(":large_green_circle: Devolveria o próprio", r.devolver_proprio)
     em_tabela = tabela(r)
     ok = sum(1 for e in r.executado if e.resultado == "ok")
     resumo = (f"Fala{NOME}! Robô de anúncios {r.dia:%d/%m}: "
@@ -535,6 +539,7 @@ def montar_novidades(r: Relatorio) -> Optional[sb.Mensagem]:
     reserva = sb.limitar([abertura] + _feito(so_isto)
                          + _bloco(":red_circle: Entrou no limite", sem(so_isto.desligar))
                          + _bloco(":large_yellow_circle: Uma variação acabando (o anúncio segue no ar)", n.variacao_baixa)
+                         + _bloco(":large_orange_circle: Zeraria o próprio (Full segue)", sem(n.zerar_proprio))
                          + _bloco(":large_green_circle: Voltou a ter estoque", sem(n.saiu))
                          + _bloco(":raised_hand: Não mexi", n.nao_tocou, max_linhas=8))
     # o que está desligado de fato no TikTok (r.desligar é o plano: em aprovação o anúncio segue no ar)

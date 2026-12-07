@@ -544,3 +544,8 @@ def test_zerar_e_devolver_o_proprio_do_full_aparecem_na_tabela_e_na_rodada_da_ho
     m = tae.mensagem(hora)
     assert "*1 produto entrou no limite*" in m.blocos[0]["text"]["text"]
     assert "Zeraria o próprio" in m.blocos[1]["text"]
+    assert "zeraria o estoque" not in tabela   # a Obs. não repete o que a Situação já diz
+    # reserva (Slack recusou a tabela): as linhas não podem sumir
+    reserva = str(tae.mensagem(r).reserva)
+    assert "Zeraria o próprio" in reserva and "Devolveria o próprio" in reserva
+    assert "KS06002" in str(m.reserva)
