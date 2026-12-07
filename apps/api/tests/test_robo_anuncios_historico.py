@@ -116,7 +116,7 @@ def test_contagens_filtros_e_dias_sem_relatorio(sessao):
     assert r["dias_sem_relatorio"] == ["2026-11-30"]
     d1, d2 = r["dias"]
     assert d1["contagens"] == {"desligar": 2, "religar": 1, "alertar": 0, "variacao_baixa": 0, "nao_tocou": 1,
-                               "demais": 0, "zerados": 3, "sem_base": 4, "ok": 5}
+                               "demais": 0, "zerar_proprio": 0, "devolver_proprio": 0, "zerados": 3, "sem_base": 4, "ok": 5}
     assert d2["contagens"]["alertar"] == 1 and d1["avisos"] == ["aviso do dia"]
     assert [l["sku"] for l in d1["linhas"]["nao_tocou"]] == ["N1"]
 

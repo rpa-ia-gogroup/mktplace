@@ -19,7 +19,7 @@ const RESP = {
   dias: [
     {
       dia: "2026-12-01", modo: "simulacao", recebido_em: "2026-12-01 11:00:02",
-      contagens: { desligar: 2, religar: 0, alertar: 1, variacao_baixa: 0, nao_tocou: 1, demais: 0, zerados: 186, sem_base: 415, ok: 915 },
+      contagens: { desligar: 2, religar: 0, alertar: 1, variacao_baixa: 0, nao_tocou: 1, demais: 0, zerar_proprio: 1, devolver_proprio: 0, zerados: 186, sem_base: 415, ok: 915 },
       linhas: {
         ...vazias,
         desligar: [linha({}), linha({ sku: "KIT069", curva: "A", x: 305.4, cobertura: 5.4, motivo: "componente 20563 desligado no canal" })],
@@ -161,7 +161,8 @@ test("robo_anuncios: descricao em pt-BR traz as regras do robo e a fase simulaca
   assert.match(d, /simulacao/);
   assert.match(d, /40%/);
   assert.match(d, /2 dias/);
-  assert.match(d, /3 dias/);
+  assert.match(d, /1,5 dia/);
+  assert.match(d, /zerar_proprio/);
   assert.match(d, /so' religa o que o proprio robo desligou/);
   assert.match(d, /variacao_baixa/);
   const env = await run(RESP);

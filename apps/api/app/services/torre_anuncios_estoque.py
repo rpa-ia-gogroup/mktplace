@@ -106,6 +106,7 @@ class Novidades(BaseModel):
     variacao_baixa: list[Linha] = Field(default_factory=list, max_length=2000)
     nao_tocou: list[Linha] = Field(default_factory=list, max_length=2000)
     saiu: list[Linha] = Field(default_factory=list, max_length=2000)   # voltou a ter estoque
+    zerar_proprio: list[Linha] = Field(default_factory=list, max_length=2000)   # airflow #3211
     executado: list[Execucao] = Field(default_factory=list, max_length=500)
 
 
@@ -120,6 +121,9 @@ class Relatorio(BaseModel):
     # Fase 2 do robô: opcionais, o DAG atual não manda. `nao_tocou` traz o motivo (pausa manual, banido...).
     religar: list[Linha] = Field(default_factory=list, max_length=2000)
     nao_tocou: list[Linha] = Field(default_factory=list, max_length=2000)
+    # anúncio do Full: zera/devolve só o estoque próprio, o Full segue vendendo (airflow #3211)
+    zerar_proprio: list[Linha] = Field(default_factory=list, max_length=2000)
+    devolver_proprio: list[Linha] = Field(default_factory=list, max_length=2000)
     zerados: int = 0
     sem_base: int = 0
     ok: int = 0
@@ -179,9 +183,10 @@ def recorte(r: Relatorio, canal: str) -> Relatorio:
     def so_o_canal(m: BaseModel, listas: tuple[str, ...]) -> dict:
         return {nome: [x for x in getattr(m, nome) if x.canal == canal] for nome in listas}
     nov = r.novidades and r.novidades.model_copy(
-        update=so_o_canal(r.novidades, ("desligar", "variacao_baixa", "nao_tocou", "saiu", "executado")))
+        update=so_o_canal(r.novidades, ("desligar", "variacao_baixa", "nao_tocou", "saiu", "executado", "zerar_proprio")))
     return r.model_copy(update={**so_o_canal(r, ("desligar", "religar", "alertar", "variacao_baixa", "nao_tocou",
-                                                  "executado", "propostas")), "novidades": nov})
+                                                  "executado", "propostas", "zerar_proprio", "devolver_proprio")),
+                                "novidades": nov})
 
 
 def chave(r: Relatorio) -> str:
@@ -286,7 +291,9 @@ def _celulas(situacao: str, l: Linha, obs: str, com_canal: bool,
     elif somada:
         obs = conta + (": este é o que mais gasta" if trocou and base is not l else "")
     elif l.motivo and not l.motivo.startswith("cobertura"):   # não tocados: o motivo é a notícia
-        obs = _celula(l.motivo, 90)
+        # zerar o próprio: a Situação já diz o passo; a Obs. fica só com a regra
+        m = l.motivo.split(": ", 1)[-1] if l.motivo.startswith("zeraria o estoque próprio") else l.motivo
+        obs = "" if m.startswith("cobertura") else _celula(m, 90)
     return ([situacao] + ([CANAIS.get(l.canal, l.canal)] if com_canal else [])
             + [_cod(l.sku), _celula(l.nome or "–"), MARCAS.get(l.marca, l.marca),
                estoque, vende, acaba, obs])
@@ -343,6 +350,8 @@ def tabela(r: Relatorio, voltou: list[Linha] = (), referencia: list[Linha] = (),
             # quem acaba primeiro no topo (pelo número que a coluna mostra), kits arrastados no fim
             do_canal.sort(key=lambda l: (l.motivo.startswith("componente"), _acaba_em(l) or 0))
             linhas += [(situacao, l, "") for l in do_canal]
+    linhas += [("🟠 Zeraria o próprio (Full segue)", l, "") for l in r.zerar_proprio]
+    linhas += [("🟢 Devolveria o próprio", l, "") for l in r.devolver_proprio]
     linhas += [("🟢 Voltou a ter estoque", l, _obs_voltou(l, desligados_tiktok))
                for l in voltou if (l.marca, l.canal, l.sku) not in feitos]
     linhas += [("✋ Não mexi", l, "") for l in r.nao_tocou]
@@ -350,7 +359,7 @@ def tabela(r: Relatorio, voltou: list[Linha] = (), referencia: list[Linha] = (),
         return []
     com_canal = len({l.canal for _, l, _ in linhas}) > 1
     todas = (list(referencia) + r.demais + r.alertar + r.variacao_baixa + r.nao_tocou + r.religar
-             + list(voltou) + r.desligar)
+             + list(voltou) + r.desligar + r.zerar_proprio + r.devolver_proprio)
     ref = {(x.marca, x.sku.upper()): x for x in sorted(todas, key=lambda x: bool(x.nome))}   # com nome vence
     corpo = [_celulas(situacao, l, obs, com_canal, ref) for situacao, l, obs in linhas[:MAX_TABELA]]
     cab = (["Situação"] + (["Canal"] if com_canal else [])
@@ -478,6 +487,8 @@ def montar(r: Relatorio) -> sb.Mensagem:
     if r.nao_tocou:
         blocos.append(sb.divisor())
         blocos += _bloco(":raised_hand: Não mexi", r.nao_tocou, max_linhas=8)
+    blocos += _bloco(":large_orange_circle: Zeraria o próprio (Full segue)", r.zerar_proprio)
+    blocos += _bloco(":large_green_circle: Devolveria o próprio", r.devolver_proprio)
     em_tabela = tabela(r)
     ok = sum(1 for e in r.executado if e.resultado == "ok")
     resumo = (f"Fala{NOME}! Robô de anúncios {r.dia:%d/%m}: "
@@ -506,11 +517,12 @@ def montar_novidades(r: Relatorio) -> Optional[sb.Mensagem]:
 
     so_isto = r.model_copy(update={"desligar": n.desligar + com(r.desligar), "religar": com(r.religar), "alertar": [],
                                    "variacao_baixa": n.variacao_baixa, "nao_tocou": n.nao_tocou,
+                                   "zerar_proprio": n.zerar_proprio, "devolver_proprio": [],
                                    "executado": n.executado, "novidades": None})
     ok = [e for e in n.executado if e.resultado == "ok"]
     desl, rel = (sum(1 for e in ok if e.acao == a) for a in ("desligar", "religar"))
     falhou = len(n.executado) - len(ok)
-    entrou = len({(l.marca, l.canal, l.sku) for l in sem(n.desligar + n.variacao_baixa + n.nao_tocou)})
+    entrou = len({(l.marca, l.canal, l.sku) for l in sem(n.desligar + n.variacao_baixa + n.nao_tocou + n.zerar_proprio)})
     voltou = len({(l.marca, l.canal, l.sku) for l in sem(n.saiu)})
     onde = " " + _junta([_no(c) for c in dict.fromkeys(l.canal for l in sem(n.saiu))]) if voltou else ""
     partes = [t for c, t in ((desl, f"desliguei *{_plural(desl, 'anúncio', 'anúncios')}*"),
@@ -527,6 +539,7 @@ def montar_novidades(r: Relatorio) -> Optional[sb.Mensagem]:
     reserva = sb.limitar([abertura] + _feito(so_isto)
                          + _bloco(":red_circle: Entrou no limite", sem(so_isto.desligar))
                          + _bloco(":large_yellow_circle: Uma variação acabando (o anúncio segue no ar)", n.variacao_baixa)
+                         + _bloco(":large_orange_circle: Zeraria o próprio (Full segue)", sem(n.zerar_proprio))
                          + _bloco(":large_green_circle: Voltou a ter estoque", sem(n.saiu))
                          + _bloco(":raised_hand: Não mexi", n.nao_tocou, max_linhas=8))
     # o que está desligado de fato no TikTok (r.desligar é o plano: em aprovação o anúncio segue no ar)
