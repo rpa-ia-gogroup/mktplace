@@ -314,10 +314,11 @@ def _obs_voltou(l: Linha, desligados_tiktok: set) -> str:
     """07/12 (10125): "voltou" do ML lia como religado; diz o canal e se o TikTok segue desligado."""
     if l.canal == "tiktok":
         return ""
-    obs = f"o robô não liga nem desliga {_no(l.canal)}"
+    # Shopee liga/desliga de verdade em algumas marcas (airflow #3260, kokeshi): só o ML segue sem
+    partes = [f"o robô não liga nem desliga {_no(l.canal)}"] if l.canal == "ml" else []
     if (l.marca, l.sku.upper()) in desligados_tiktok:
-        obs += "; no TikTok segue desligado"
-    return obs
+        partes.append("no TikTok segue desligado")
+    return "; ".join(partes)
 
 
 def tabela(r: Relatorio, voltou: list[Linha] = (), referencia: list[Linha] = (),
