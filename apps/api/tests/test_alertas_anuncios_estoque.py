@@ -527,7 +527,7 @@ def test_voltou_nao_diz_desligado_quando_o_tiktok_so_planeja_desligar():
     m = tae.mensagem(r)
     assert "*1 produto voltou a ter estoque* na Shopee" in m.blocos[0]["text"]["text"]
     linha = next(l for l in m.blocos[1]["text"].split("\n") if "Voltou" in l)
-    assert "na Shopee" in linha and "segue desligado" not in linha
+    assert "segue desligado" not in linha   # o canal vai na abertura
 
 
 def test_zerar_e_devolver_o_proprio_do_full_aparecem_na_tabela_e_na_rodada_da_hora():
@@ -585,3 +585,11 @@ def test_sku_com_desligar_num_anuncio_e_zerar_o_proprio_noutro_segue_nas_duas_li
     assert "Desligaria" in str(m.reserva)
     hora = r.model_copy(update={"novidades": tae.Novidades(hora=15, desligar=[desl], executado=ex)})
     assert "Entrou no limite" in str(tae.mensagem(hora).reserva)
+
+
+def test_voltou_na_shopee_nao_diz_que_o_robo_nao_mexe_la():
+    # airflow #3260: a Shopee liga/desliga de verdade na kokeshi; a Obs. não pode negar isso
+    r = tae.Relatorio(dia="2026-12-08", modo="real",
+                      novidades={"hora": 16, "saiu": [dict(SAIU, marca="kokeshi", canal="shopee")]})
+    linha = next(l for l in tae.mensagem(r).blocos[1]["text"].split("\n") if "Voltou" in l)
+    assert "não liga nem desliga" not in linha
