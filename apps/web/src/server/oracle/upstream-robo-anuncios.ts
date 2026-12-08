@@ -33,7 +33,7 @@ const execucao = z.object({
   marca: z.string(),
   canal: z.string(),
   anuncio: z.string(),
-  acao: z.enum(["desligar", "religar"]),
+  acao: z.enum(["desligar", "religar", "zerar_proprio", "devolver_proprio"]),
   resultado: z.string(),
   skus: z.array(z.string()),
 });
