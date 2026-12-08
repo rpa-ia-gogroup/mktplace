@@ -341,7 +341,7 @@ def tabela(r: Relatorio, voltou: list[Linha] = (), referencia: list[Linha] = (),
             else:
                 linhas.append((f"❌ Não consegui {VERBO[e.acao]}", l,
                                e.resultado.removeprefix("erro:").strip()[:120] or "erro"))
-    feitos = {(e.marca, e.canal, s) for e in r.executado for s in e.skus}
+    feitos = _feitos(r.executado, "desligar", "religar")
     canais = list(CANAIS) + sorted(
         {l.canal for l in r.desligar + r.religar + r.alertar + r.variacao_baixa} - set(CANAIS))
     for canal in canais:
@@ -354,14 +354,16 @@ def tabela(r: Relatorio, voltou: list[Linha] = (), referencia: list[Linha] = (),
                                         ("🟡 Variação acabando", r.variacao_baixa, True)):
             # no teste/real, o que já entrou em "Desliguei" não se repete no plano
             do_canal = [l for l in lista
-                        if l.canal == canal and (repete or (l.marca, l.canal, l.sku) not in feitos)]
+                        if l.canal == canal and (repete or (l.marca, l.canal, l.sku) not in
+                                                 _feitos(r.executado, "desligar" if lista is r.desligar else "religar"))]
             # quem acaba primeiro no topo (pelo número que a coluna mostra), kits arrastados no fim
             do_canal.sort(key=lambda l: (l.motivo.startswith("componente"), _acaba_em(l) or 0))
             linhas += [(situacao, l, "") for l in do_canal]
+    zerados, devolvidos = _feitos(r.executado, "zerar_proprio"), _feitos(r.executado, "devolver_proprio")
     linhas += [("🟠 Zeraria o próprio (Full segue)", l, "") for l in r.zerar_proprio
-               if (l.marca, l.canal, l.sku) not in feitos]
+               if (l.marca, l.canal, l.sku) not in zerados]
     linhas += [("🟢 Devolveria o próprio", l, "") for l in r.devolver_proprio
-               if (l.marca, l.canal, l.sku) not in feitos]
+               if (l.marca, l.canal, l.sku) not in devolvidos]
     linhas += [("🟢 Voltou a ter estoque", l, _obs_voltou(l, desligados_tiktok))
                for l in voltou if (l.marca, l.canal, l.sku) not in feitos]
     linhas += [("✋ Não mexi", l, "") for l in r.nao_tocou]
@@ -387,6 +389,12 @@ def tabela(r: Relatorio, voltou: list[Linha] = (), referencia: list[Linha] = (),
 
 def _plural(n: int, um: str, varios: str) -> str:
     return f"{n} {um if n == 1 else varios}"
+
+
+def _feitos(execs: list[Execucao], *acoes: str) -> set[tuple[str, str, str]]:
+    """(marca, canal, sku) do que foi executado nas `acoes` (todas, sem nenhuma). Por ação: o mesmo SKU
+    pode ter um anúncio a desligar e outro do Full com o próprio zerado (airflow #3234)."""
+    return {(e.marca, e.canal, s) for e in execs if not acoes or e.acao in acoes for s in e.skus}
 
 
 def _feito(r: Relatorio) -> list[dict]:
@@ -482,14 +490,14 @@ def montar(r: Relatorio) -> sb.Mensagem:
     O que quem lê precisa saber vem separado (`sem_acao`, `recados`) e entra na abertura."""
     blocos: list[dict] = [sb.secao(_abertura(r))]
     blocos += _feito(r)
-    feitos = {(e.marca, e.canal, s) for e in r.executado for s in e.skus}
+    desligados, religados = _feitos(r.executado, "desligar"), _feitos(r.executado, "religar")
     canais = list(CANAIS) + sorted(
         {l.canal for l in r.desligar + r.religar + r.alertar + r.variacao_baixa} - set(CANAIS))
     for canal in canais:
         do_canal = lambda ls: [l for l in ls if l.canal == canal]  # noqa: E731
         # no teste/real, o que já entrou em "Desliguei" não se repete aqui
-        desl = [l for l in do_canal(r.desligar) if (l.marca, l.canal, l.sku) not in feitos]
-        rel = [l for l in do_canal(r.religar) if (l.marca, l.canal, l.sku) not in feitos]
+        desl = [l for l in do_canal(r.desligar) if (l.marca, l.canal, l.sku) not in desligados]
+        rel = [l for l in do_canal(r.religar) if (l.marca, l.canal, l.sku) not in religados]
         alerta, var = do_canal(r.alertar), do_canal(r.variacao_baixa)
         if not (desl or rel or alerta or var):
             continue
@@ -505,8 +513,11 @@ def montar(r: Relatorio) -> sb.Mensagem:
     if r.nao_tocou:
         blocos.append(sb.divisor())
         blocos += _bloco(":raised_hand: Não mexi", r.nao_tocou, max_linhas=8)
-    blocos += _bloco(":large_orange_circle: Zeraria o próprio (Full segue)", r.zerar_proprio)
-    blocos += _bloco(":large_green_circle: Devolveria o próprio", r.devolver_proprio)
+    zerados, devolvidos = _feitos(r.executado, "zerar_proprio"), _feitos(r.executado, "devolver_proprio")
+    blocos += _bloco(":large_orange_circle: Zeraria o próprio (Full segue)",
+                     [l for l in r.zerar_proprio if (l.marca, l.canal, l.sku) not in zerados])
+    blocos += _bloco(":large_green_circle: Devolveria o próprio",
+                     [l for l in r.devolver_proprio if (l.marca, l.canal, l.sku) not in devolvidos])
     em_tabela = tabela(r)
     ok = sum(1 for e in r.executado if e.resultado == "ok")
     resumo = (f"Fala{NOME}! Robô de anúncios {r.dia:%d/%m}: "
@@ -525,17 +536,21 @@ def montar_novidades(r: Relatorio) -> Optional[sb.Mensagem]:
     """Rodada da hora: só o que mudou desde a anterior; o que foi feito leva os números do relatório.
     Nada mudou: None (não sai mensagem)."""
     n = r.novidades
-    feitos = {(e.marca, e.canal, s) for e in n.executado for s in e.skus}
+    feitos = _feitos(n.executado)   # o que foi feito (qualquer ação) não conta como "entrou" nem "voltou"
+    desligados, zerados = _feitos(n.executado, "desligar"), _feitos(n.executado, "zerar_proprio")
 
-    def com(ls: list[Linha]) -> list[Linha]:
-        return [l for l in ls if (l.marca, l.canal, l.sku) in feitos]
+    def com(ls: list[Linha], acao: str) -> list[Linha]:
+        return [l for l in ls if (l.marca, l.canal, l.sku) in _feitos(n.executado, acao)]
 
     def sem(ls: list[Linha]) -> list[Linha]:
         return [l for l in ls if (l.marca, l.canal, l.sku) not in feitos]
 
-    so_isto = r.model_copy(update={"desligar": n.desligar + com(r.desligar), "religar": com(r.religar), "alertar": [],
+    zerar = {(l.marca, l.canal, l.sku): l for l in n.zerar_proprio + com(r.zerar_proprio, "zerar_proprio")}
+    so_isto = r.model_copy(update={"desligar": n.desligar + com(r.desligar, "desligar"),
+                                   "religar": com(r.religar, "religar"), "alertar": [],
                                    "variacao_baixa": n.variacao_baixa, "nao_tocou": n.nao_tocou,
-                                   "zerar_proprio": n.zerar_proprio, "devolver_proprio": [],
+                                   "zerar_proprio": list(zerar.values()),
+                                   "devolver_proprio": com(r.devolver_proprio, "devolver_proprio"),
                                    "executado": n.executado, "novidades": None})
     ok = [e for e in n.executado if e.resultado == "ok"]
     desl, rel, zer, dev = (sum(1 for e in ok if e.acao == a)
@@ -558,9 +573,11 @@ def montar_novidades(r: Relatorio) -> Optional[sb.Mensagem]:
                  else " · os novos têm cartão para aprovar" if r.modo == "aprovacao" and r.propostas else "")
     abertura = sb.secao(f"*Atualização das {n.hora}h*{simulando}: desde a última rodada, {_junta(partes)}.")
     reserva = sb.limitar([abertura] + _feito(so_isto)
-                         + _bloco(":red_circle: Entrou no limite", sem(so_isto.desligar))
+                         + _bloco(":red_circle: Entrou no limite",
+                                  [l for l in so_isto.desligar if (l.marca, l.canal, l.sku) not in desligados])
                          + _bloco(":large_yellow_circle: Uma variação acabando (o anúncio segue no ar)", n.variacao_baixa)
-                         + _bloco(":large_orange_circle: Zeraria o próprio (Full segue)", sem(n.zerar_proprio))
+                         + _bloco(":large_orange_circle: Zeraria o próprio (Full segue)",
+                                  [l for l in n.zerar_proprio if (l.marca, l.canal, l.sku) not in zerados])
                          + _bloco(":large_green_circle: Voltou a ter estoque", sem(n.saiu))
                          + _bloco(":raised_hand: Não mexi", n.nao_tocou, max_linhas=8))
     # o que está desligado de fato no TikTok (r.desligar é o plano: em aprovação o anúncio segue no ar)

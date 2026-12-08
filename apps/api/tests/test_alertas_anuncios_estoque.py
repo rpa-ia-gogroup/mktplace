@@ -571,3 +571,17 @@ def test_zerar_e_devolver_o_proprio_executados_viram_feito_na_tabela_abertura_re
     assert "Zerei o próprio" in reserva and "não consegui zerar o estoque próprio" in reserva
     hora = r.model_copy(update={"novidades": tae.Novidades(hora=15, executado=ex[:1])})
     assert "zerei o próprio de *1 anúncio do Full*" in tae.mensagem(hora).blocos[0]["text"]["text"]
+
+
+def test_sku_com_desligar_num_anuncio_e_zerar_o_proprio_noutro_segue_nas_duas_linhas():
+    # caso 7 do airflow #3234: zerar o próprio de um anúncio não esconde o "Desligaria" do outro
+    base = dict(LINHA, marca="kokeshi", canal="shopee", sku="40010")
+    desl = dict(base, motivo="cobertura abaixo de 1,5 dias")
+    zera = dict(base, motivo="zerei o estoque próprio (o Full segue vendendo): cobertura abaixo de 1,5 dias")
+    ex = [{"marca": "kokeshi", "canal": "shopee", "anuncio": "1", "acao": "zerar_proprio", "resultado": "ok", "skus": ["40010"]}]
+    r = tae.Relatorio(dia="2026-12-08", modo="real", desligar=[desl], zerar_proprio=[zera], executado=ex)
+    m = tae.mensagem(r)
+    assert "Desligaria" in m.blocos[1]["text"] and "Zerei o próprio" in m.blocos[1]["text"]
+    assert "Desligaria" in str(m.reserva)
+    hora = r.model_copy(update={"novidades": tae.Novidades(hora=15, desligar=[desl], executado=ex)})
+    assert "Entrou no limite" in str(tae.mensagem(hora).reserva)
