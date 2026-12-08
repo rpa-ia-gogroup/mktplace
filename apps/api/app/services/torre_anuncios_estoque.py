@@ -44,6 +44,11 @@ MARCAS = {"apice": "Ápice", "barbours": "Barbour's", "kokeshi": "Kokeshi", "les
           "rituaria": "Rituária", "denavita": "Denavita"}
 #: linhas por seção: o resto vira "+N" (Slack corta seção em 3000 caracteres)
 MAX_LINHAS = 15
+#: o que foi feito de verdade, por ação (tabela e layout em tópicos)
+FEITO = {"desligar": "🔴 Desliguei", "religar": "🟢 Religuei",
+         "zerar_proprio": "🟠 Zerei o próprio (Full segue)", "devolver_proprio": "🟢 Devolvi o próprio"}
+VERBO = {"desligar": "desligar", "religar": "religar",
+         "zerar_proprio": "zerar o estoque próprio", "devolver_proprio": "devolver o estoque próprio"}
 #: linhas da tabela: o resto vira "+N" (os blocos `markdown` somam até 12 mil caracteres por mensagem)
 MAX_TABELA = 40
 #: o Slack recolhe a tabela depois de umas 8 linhas (visto em 03/12): o resto abre com um clique nela
@@ -70,7 +75,8 @@ class Execucao(BaseModel):
     marca: str = Field(max_length=40)
     canal: str = Field(max_length=20)
     anuncio: str = Field(max_length=40)
-    acao: Literal["desligar", "religar"]
+    # zerar/devolver_proprio: anúncio do Full, só o estoque próprio (airflow #3234)
+    acao: Literal["desligar", "religar", "zerar_proprio", "devolver_proprio"]
     resultado: str = Field(default="", max_length=240)   # "ok" ou "erro: ..."
     skus: list[str] = Field(default_factory=list, max_length=20)
 
@@ -292,7 +298,8 @@ def _celulas(situacao: str, l: Linha, obs: str, com_canal: bool,
         obs = conta + (": este é o que mais gasta" if trocou and base is not l else "")
     elif l.motivo and not l.motivo.startswith("cobertura"):   # não tocados: o motivo é a notícia
         # zerar o próprio: a Situação já diz o passo; a Obs. fica só com a regra
-        m = l.motivo.split(": ", 1)[-1] if l.motivo.startswith("zeraria o estoque próprio") else l.motivo
+        m = (l.motivo.split(": ", 1)[-1]
+             if l.motivo.startswith(("zeraria o estoque próprio", "zerei o estoque próprio")) else l.motivo)
         obs = "" if m.startswith("cobertura") else _celula(m, 90)
     return ([situacao] + ([CANAIS.get(l.canal, l.canal)] if com_canal else [])
             + [_cod(l.sku), _celula(l.nome or "–"), MARCAS.get(l.marca, l.marca),
@@ -318,7 +325,8 @@ def tabela(r: Relatorio, voltou: list[Linha] = (), referencia: list[Linha] = (),
     """As mesmas linhas do layout em tópicos, numa tabela só (o Slack não diz quantas cabem por
     mensagem): feito de verdade no topo, depois o plano por canal, por fim o que o robô não tocou.
     `voltou`: na rodada da hora, o que saiu do limite (e não foi religado nela)."""
-    plano = {(l.marca, l.canal, l.sku): l for l in r.desligar + r.religar + list(voltou)}
+    plano = {(l.marca, l.canal, l.sku): l
+             for l in r.desligar + r.religar + r.zerar_proprio + r.devolver_proprio + list(voltou)}
     linhas: list[tuple[str, Linha, str]] = []   # (situação, linha, observação)
     vistos: set[tuple[str, str, str]] = set()
     for e in sorted(r.executado, key=lambda e: (e.resultado != "ok", e.acao)):
@@ -329,9 +337,9 @@ def tabela(r: Relatorio, voltou: list[Linha] = (), referencia: list[Linha] = (),
             vistos.add(k)
             l = plano.get(k) or Linha(marca=e.marca, canal=e.canal, sku=s)
             if e.resultado == "ok":
-                linhas.append(("🔴 Desliguei" if e.acao == "desligar" else "🟢 Religuei", l, ""))
+                linhas.append((FEITO[e.acao], l, ""))
             else:
-                linhas.append((f"❌ Não consegui {e.acao}", l,
+                linhas.append((f"❌ Não consegui {VERBO[e.acao]}", l,
                                e.resultado.removeprefix("erro:").strip()[:120] or "erro"))
     feitos = {(e.marca, e.canal, s) for e in r.executado for s in e.skus}
     canais = list(CANAIS) + sorted(
@@ -350,8 +358,10 @@ def tabela(r: Relatorio, voltou: list[Linha] = (), referencia: list[Linha] = (),
             # quem acaba primeiro no topo (pelo número que a coluna mostra), kits arrastados no fim
             do_canal.sort(key=lambda l: (l.motivo.startswith("componente"), _acaba_em(l) or 0))
             linhas += [(situacao, l, "") for l in do_canal]
-    linhas += [("🟠 Zeraria o próprio (Full segue)", l, "") for l in r.zerar_proprio]
-    linhas += [("🟢 Devolveria o próprio", l, "") for l in r.devolver_proprio]
+    linhas += [("🟠 Zeraria o próprio (Full segue)", l, "") for l in r.zerar_proprio
+               if (l.marca, l.canal, l.sku) not in feitos]
+    linhas += [("🟢 Devolveria o próprio", l, "") for l in r.devolver_proprio
+               if (l.marca, l.canal, l.sku) not in feitos]
     linhas += [("🟢 Voltou a ter estoque", l, _obs_voltou(l, desligados_tiktok))
                for l in voltou if (l.marca, l.canal, l.sku) not in feitos]
     linhas += [("✋ Não mexi", l, "") for l in r.nao_tocou]
@@ -381,11 +391,13 @@ def _plural(n: int, um: str, varios: str) -> str:
 
 def _feito(r: Relatorio) -> list[dict]:
     """O que o robô fez de verdade, com os números do plano do dia ao lado."""
-    plano = {(l.marca, l.canal, l.sku): l for l in r.desligar + r.religar}
+    plano = {(l.marca, l.canal, l.sku): l for l in r.desligar + r.religar + r.zerar_proprio + r.devolver_proprio}
     ok = [e for e in r.executado if e.resultado == "ok"]
     falhou = [e for e in r.executado if e.resultado != "ok"]
     blocos: list[dict] = []
-    for acao, titulo in (("desligar", ":red_circle: Desliguei"), ("religar", ":large_green_circle: Religuei")):
+    for acao, titulo in (("desligar", ":red_circle: Desliguei"), ("religar", ":large_green_circle: Religuei"),
+                         ("zerar_proprio", ":large_orange_circle: Zerei o próprio (Full segue)"),
+                         ("devolver_proprio", ":large_green_circle: Devolvi o próprio")):
         linhas, vistos = [], set()
         for e in (x for x in ok if x.acao == acao):
             for s in e.skus[:3] or [e.anuncio]:
@@ -403,7 +415,7 @@ def _feito(r: Relatorio) -> list[dict]:
     if falhou:
         corpo = "\n".join(
             f"• `{', '.join(e.skus[:3]) or e.anuncio}` {MARCAS.get(e.marca, e.marca)} · {CANAIS.get(e.canal, e.canal)} — "
-            f"não consegui {e.acao}: _{e.resultado.removeprefix('erro:').strip()[:120]}_"
+            f"não consegui {VERBO[e.acao]}: _{e.resultado.removeprefix('erro:').strip()[:120]}_"
             for e in falhou[:MAX_LINHAS])
         blocos.append(sb.secao(f"*:x: Não consegui*\n{corpo}\n_Tento de novo na próxima rodada._"))
     return blocos
@@ -429,6 +441,7 @@ def _abertura(r: Relatorio) -> str:
     ok = [e for e in r.executado if e.resultado == "ok"]
     desl = sum(1 for e in ok if e.acao == "desligar")
     rel = sum(1 for e in ok if e.acao == "religar")
+    zer, dev = (sum(1 for e in ok if e.acao == a) for a in ("zerar_proprio", "devolver_proprio"))
     falhou = len(r.executado) - len(ok)
     partes = []
     if desl:
@@ -436,7 +449,12 @@ def _abertura(r: Relatorio) -> str:
                       f"nem 2–3 dias de venda")
     if rel:
         partes.append(f"religuei *{rel}* que voltaram a ter estoque")
-    feito = (" e ".join(partes) + ".") if partes else "não mexi em nenhum anúncio."
+    if zer:
+        partes.append(f"zerei o estoque próprio de *{_plural(zer, 'anúncio', 'anúncios')} do Full* "
+                      f"(o Full segue vendendo)")
+    if dev:
+        partes.append(f"devolvi o estoque próprio de *{dev}* que voltaram a ter estoque")
+    feito = (_junta(partes) + ".") if partes else "não mexi em nenhum anúncio."
     if r.sem_acao:   # teto do dia: o porquê fica junto do que (não) foi feito
         feito = (f"{feito} Depois não executei mais nada: {r.sem_acao}." if partes
                  else f"não mexi em nenhum anúncio: {r.sem_acao}.")
@@ -520,13 +538,16 @@ def montar_novidades(r: Relatorio) -> Optional[sb.Mensagem]:
                                    "zerar_proprio": n.zerar_proprio, "devolver_proprio": [],
                                    "executado": n.executado, "novidades": None})
     ok = [e for e in n.executado if e.resultado == "ok"]
-    desl, rel = (sum(1 for e in ok if e.acao == a) for a in ("desligar", "religar"))
+    desl, rel, zer, dev = (sum(1 for e in ok if e.acao == a)
+                           for a in ("desligar", "religar", "zerar_proprio", "devolver_proprio"))
     falhou = len(n.executado) - len(ok)
     entrou = len({(l.marca, l.canal, l.sku) for l in sem(n.desligar + n.variacao_baixa + n.nao_tocou + n.zerar_proprio)})
     voltou = len({(l.marca, l.canal, l.sku) for l in sem(n.saiu)})
     onde = " " + _junta([_no(c) for c in dict.fromkeys(l.canal for l in sem(n.saiu))]) if voltou else ""
     partes = [t for c, t in ((desl, f"desliguei *{_plural(desl, 'anúncio', 'anúncios')}*"),
                              (rel, f"religuei *{_plural(rel, 'anúncio', 'anúncios')}*"),
+                             (zer, f"zerei o próprio de *{_plural(zer, 'anúncio', 'anúncios')} do Full*"),
+                             (dev, f"devolvi o próprio de *{_plural(dev, 'anúncio', 'anúncios')}*"),
                              (falhou, f"{_plural(falhou, 'ação não deu', 'ações não deram')} certo"),
                              (entrou, f"*{_plural(entrou, 'produto entrou', 'produtos entraram')} no limite*"),
                              (voltou, f"*{_plural(voltou, 'produto voltou', 'produtos voltaram')} a ter estoque*{onde}"))
