@@ -527,7 +527,7 @@ def test_voltou_nao_diz_desligado_quando_o_tiktok_so_planeja_desligar():
     m = tae.mensagem(r)
     assert "*1 produto voltou a ter estoque* na Shopee" in m.blocos[0]["text"]["text"]
     linha = next(l for l in m.blocos[1]["text"].split("\n") if "Voltou" in l)
-    assert "na Shopee" in linha and "segue desligado" not in linha
+    assert "segue desligado" not in linha   # o canal vai na abertura
 
 
 def test_zerar_e_devolver_o_proprio_do_full_aparecem_na_tabela_e_na_rodada_da_hora():
