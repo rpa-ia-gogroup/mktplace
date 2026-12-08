@@ -439,10 +439,10 @@ def _abertura(r: Relatorio) -> str:
         n = len({(l.marca, l.canal, l.sku) for l in r.desligar})
         if r.sem_acao:   # dia de valer que virou simulação (Bling atrasado, sem curva): o porquê vem primeiro
             faria = (f"Se estivesse tudo certo, eu desligaria *{_plural(n, 'produto', 'produtos')}* que não "
-                     f"aguentam nem 2–3 dias de venda." if n else "De todo jeito, hoje eu não desligaria nada.")
+                     f"aguentam nem 1,5–2 dias de venda." if n else "De todo jeito, hoje eu não desligaria nada.")
             return f"*Fala{NOME}! :wave:*\nHoje não mexi em nada: {r.sem_acao}. {faria}{em_risco}{recados}"
         faria = (f"se estivesse valendo, hoje eu desligaria *{_plural(n, 'produto', 'produtos')}* "
-                 f"que não aguentam nem 2–3 dias de venda." if n else "hoje eu não desligaria nada.")
+                 f"que não aguentam nem 1,5–2 dias de venda." if n else "hoje eu não desligaria nada.")
         return f"*Fala{NOME}! :wave:*\nAinda estou só simulando, não mexi em nada: {faria}{em_risco}{recados}"
     if r.modo == "aprovacao":
         return f"*Fala{NOME}! :wave:*\n{_pedido_de_ok(r)}{em_risco}{recados}"
@@ -454,7 +454,7 @@ def _abertura(r: Relatorio) -> str:
     partes = []
     if desl:
         partes.append(f"desliguei *{_plural(desl, 'anúncio', 'anúncios')}* porque o estoque não aguentava "
-                      f"nem 2–3 dias de venda")
+                      f"nem 1,5–2 dias de venda")
     if rel:
         partes.append(f"religuei *{rel}* que voltaram a ter estoque")
     if zer:
@@ -476,7 +476,7 @@ def _pedido_de_ok(r: Relatorio) -> str:
     def n(ls: list[Linha]) -> int:
         return len({(l.marca, l.sku) for l in ls if l.canal == "tiktok"})
     partes = [t for c, t in ((n(r.desligar), f"desligar *{_plural(n(r.desligar), 'produto', 'produtos')}* que não "
-                                             "aguentam nem 2–3 dias de venda"),
+                                             "aguentam nem 1,5–2 dias de venda"),
                              (n(r.religar), f"religar *{n(r.religar)}* que voltaram a ter estoque")) if c]
     if not partes:
         return "No TikTok, hoje não tenho nada para desligar nem religar."
