@@ -599,6 +599,11 @@ def montar_novidades(r: Relatorio) -> Optional[sb.Mensagem]:
                        blocos=[abertura] + em_tabela if em_tabela else reserva, reserva=reserva)
 
 
+def para_dm(r: Relatorio) -> Relatorio:
+    """A DM já tem a frase geral com o canal de cada um (airflow #3289): a só do TikTok é do canal do projeto."""
+    return r.model_copy(update={"recados": [x for x in r.recados if "fora do ar no TikTok por causa do robô" not in x]})
+
+
 def mensagem(r: Relatorio) -> Optional[sb.Mensagem]:
     """O relatório inteiro, ou só o que mudou na rodada da hora (None: nada mudou)."""
     return montar(r) if r.novidades is None else montar_novidades(r)
