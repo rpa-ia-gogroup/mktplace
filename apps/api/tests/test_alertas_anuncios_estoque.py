@@ -123,7 +123,7 @@ def test_canal_e_dm_sao_independentes_e_qualquer_falha_da_502(ambiente, monkeypa
     assert r.status_code == 200 and "canal" not in r.json() and len(postar.chamadas) == 1   # sem canal: só DM
 
 
-def test_erro_do_robo_vai_para_o_canal_do_projeto(ambiente, monkeypatch):
+def test_erro_do_robo_vai_so_na_dm(ambiente, monkeypatch):
     cliente, enviar = ambiente
     postar = _Espiao(devolve=True)
     monkeypatch.setattr(rota, "postar_no_canal_sem_repetir", postar)
@@ -134,18 +134,18 @@ def test_erro_do_robo_vai_para_o_canal_do_projeto(ambiente, monkeypatch):
         return cliente.post(URL + "/erro", json=corpo, headers={"X-Alerta-Token": token})
 
     r = avisar(erro)
-    assert r.status_code == 200 and r.json() == {"postou": True} and enviar.chamadas == []
-    args, kwargs = postar.chamadas[0]
+    assert r.status_code == 200 and r.json() == {"postou": True} and postar.chamadas == []   # canal: só TikTok
+    args, kwargs = enviar.chamadas[0]
     texto = json.dumps(kwargs["blocos"], ensure_ascii=False)
-    assert args[1] == "C-TTK" and "ler o status dos anúncios" in texto and "tentativa 1 de 2" in texto
+    assert args[1] == ["dono@x.com"] and "ler o status dos anúncios" in texto and "tentativa 1 de 2" in texto
     assert "Data 'Mart' vazio" in texto and "não cheguei a mexer" in texto
     assert avisar(dict(erro, tentativa=2, agiu=True)).status_code == 200
-    texto2 = json.dumps(postar.chamadas[1][1]["blocos"], ensure_ascii=False)
+    texto2 = json.dumps(enviar.chamadas[1][1]["blocos"], ensure_ascii=False)
     assert "Não tento mais hoje" in texto2 and "já ter mexido" in texto2
-    assert postar.chamadas[1][0][3] != args[3]         # cada tentativa tem a sua chave
+    assert enviar.chamadas[1][0][3] != args[3]         # cada tentativa tem a sua chave
     assert avisar(erro, token="x").status_code == 401
-    monkeypatch.setattr(rota.settings, "anuncios_estoque_canal_tiktok", "")
-    assert avisar(erro).status_code == 503 and len(postar.chamadas) == 2
+    monkeypatch.setattr(rota.settings, "anuncios_estoque_destinatarios", "")
+    assert avisar(erro).status_code == 503 and len(enviar.chamadas) == 2
 
 
 def test_entrada_invalida_422(ambiente):

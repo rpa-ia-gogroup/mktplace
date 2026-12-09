@@ -198,7 +198,7 @@ def test_padrao_e_ultimos_7_dias_e_sem_banco_503(sessao, monkeypatch):
 
 # --- Vigia: cobra o relatório do dia ---
 
-def test_vigia_avisa_o_canal_so_quando_o_relatorio_do_dia_nao_chegou(ambiente, sessao, monkeypatch):
+def test_vigia_avisa_na_dm_so_quando_o_relatorio_do_dia_nao_chegou(ambiente, sessao, monkeypatch):
     from app.routers import alertas as rota
     from tests.test_alertas_anuncios_estoque import SEGREDO, _Espiao
 
@@ -212,14 +212,14 @@ def test_vigia_avisa_o_canal_so_quando_o_relatorio_do_dia_nao_chegou(ambiente, s
 
     r = vigia()                                           # nada gravado hoje: avisa
     assert r.status_code == 200 and r.json() == {"dia": "2026-12-02", "relatorio": False, "enviados": 1, "ja_tinham": 0}
-    args, kwargs = postar.chamadas[0]
-    assert args[1] == "C-TTK" and args[3] == "anuncios-estoque-vigia:2026-12-02"
-    assert "não deu sinal hoje" in json.dumps(kwargs["blocos"], ensure_ascii=False) and enviar.chamadas == []
+    args, kwargs = enviar.chamadas[0]
+    assert args[1] == ["dono@x.com"] and args[3] == "anuncios-estoque-vigia:2026-12-02"
+    assert "não deu sinal hoje" in json.dumps(kwargs["blocos"], ensure_ascii=False) and postar.chamadas == []
     hist.gravar(sessao, _rel(date(2026, 12, 2)))          # relatório chegou: silêncio
-    assert vigia().json()["relatorio"] is True and len(postar.chamadas) == 1
+    assert vigia().json()["relatorio"] is True and len(enviar.chamadas) == 1
     assert vigia(token="x").status_code == 401
     app.dependency_overrides[get_db] = lambda: None       # sem banco não alarma no escuro
-    assert vigia().status_code == 503 and len(postar.chamadas) == 1
+    assert vigia().status_code == 503 and len(enviar.chamadas) == 1
 
 
 def test_aprovacao_grava_na_linha_do_modo_real_do_dia(sessao):
