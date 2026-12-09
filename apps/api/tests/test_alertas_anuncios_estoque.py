@@ -517,7 +517,7 @@ def test_voltou_a_ter_estoque_diz_o_canal_e_se_segue_desligado_no_tiktok():
     abertura, tabela = m.blocos[0]["text"]["text"], m.blocos[1]["text"]
     assert "*1 produto voltou a ter estoque* no ML" in abertura
     linha = next(l for l in tabela.split("\n") if "Voltou" in l)
-    assert "o robô não liga nem desliga no ML" in linha and "no TikTok segue desligado" in linha
+    assert "não liga nem desliga" not in linha and "no TikTok segue desligado" in linha
 
 
 def test_voltou_nao_diz_desligado_quando_o_tiktok_so_planeja_desligar():
