@@ -258,7 +258,7 @@ def disparar_anuncios_estoque(
     destinatarios = settings.anuncios_estoque_destinatarios_list
     if not simular and not (token and destinatarios):
         raise HTTPException(503, "Envio nao configurado.")
-    msg = torre_anuncios_estoque.mensagem(relatorio)   # None: rodada da hora sem novidade
+    msg = torre_anuncios_estoque.mensagem(torre_anuncios_estoque.para_dm(relatorio))   # None: rodada da hora sem novidade
     corpo = {"dia": relatorio.dia.isoformat(), "modo": relatorio.modo,
              "desligar": len(relatorio.desligar), "alertar": len(relatorio.alertar),
              "enviados": 0, "ja_tinham": 0}

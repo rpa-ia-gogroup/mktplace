@@ -604,3 +604,11 @@ def test_canal_do_tiktok_nao_leva_recado_de_outro_canal_nem_do_full():
         "2 anúncio(s) travados por ordem no Slack."])
     assert tae.recorte(r, "tiktok").recados == ["2 anúncio(s) travados por ordem no Slack."]
     assert len(r.recados) == 3   # a DM segue com tudo
+
+
+def test_frase_so_do_tiktok_vai_ao_canal_e_nao_na_dm():
+    geral = "Seguem desligados pelo robô: 130 no TikTok e 8 na Shopee (o mais antigo desde 04/12)."
+    tiktok = "130 anúncio(s) seguem fora do ar no TikTok por causa do robô (o mais antigo desde 04/12)."
+    r = tae.Relatorio(dia="2026-12-09", modo="real", recados=[geral, tiktok])
+    assert tae.para_dm(r).recados == [geral]
+    assert tae.recorte(r, "tiktok").recados == [tiktok]
