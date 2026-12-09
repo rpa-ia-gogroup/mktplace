@@ -601,6 +601,7 @@ def montar_novidades(r: Relatorio) -> Optional[sb.Mensagem]:
 
 def para_dm(r: Relatorio) -> Relatorio:
     """A DM já tem a frase geral com o canal de cada um (airflow #3289): a só do TikTok é do canal do projeto."""
+    # texto casado com estado.aviso_memoria_tiktok do airflow: mudou lá, mude aqui
     return r.model_copy(update={"recados": [x for x in r.recados if "fora do ar no TikTok por causa do robô" not in x]})
 
 
