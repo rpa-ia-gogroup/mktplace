@@ -184,15 +184,22 @@ def montar_sem_relatorio(dia: date) -> sb.Mensagem:
     return sb.Mensagem(texto=f"Robô de anúncios {dia:%d/%m}: sem relatório hoje", blocos=[sb.secao(md)])
 
 
+# Recado que fala de outro canal, do Full ou da contagem de todos os canais (usuário, 09/12: o canal do
+# projeto é só TikTok; o resto fica na DM).
+_FORA_DO_TIKTOK = re.compile(r"seguem desligados pelo robô|\bfull\b|próprio|shopee|\bml\b|mercado livre", re.I)
+
+
 def recorte(r: Relatorio, canal: str) -> Relatorio:
-    """Só um canal de venda: linhas e ações."""
+    """Só um canal de venda: linhas e ações (e, no TikTok, só os recados dele)."""
     def so_o_canal(m: BaseModel, listas: tuple[str, ...]) -> dict:
         return {nome: [x for x in getattr(m, nome) if x.canal == canal] for nome in listas}
     nov = r.novidades and r.novidades.model_copy(
         update=so_o_canal(r.novidades, ("desligar", "variacao_baixa", "nao_tocou", "saiu", "executado", "zerar_proprio")))
     return r.model_copy(update={**so_o_canal(r, ("desligar", "religar", "alertar", "variacao_baixa", "nao_tocou",
                                                   "executado", "propostas", "zerar_proprio", "devolver_proprio")),
-                                "novidades": nov})
+                                "novidades": nov,
+                                "recados": [x for x in r.recados if not _FORA_DO_TIKTOK.search(x)]
+                                if canal == "tiktok" else r.recados})
 
 
 def chave(r: Relatorio) -> str:

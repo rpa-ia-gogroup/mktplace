@@ -593,3 +593,14 @@ def test_voltou_na_shopee_nao_diz_que_o_robo_nao_mexe_la():
                       novidades={"hora": 16, "saiu": [dict(SAIU, marca="kokeshi", canal="shopee")]})
     linha = next(l for l in tae.mensagem(r).blocos[1]["text"].split("\n") if "Voltou" in l)
     assert "não liga nem desliga" not in linha
+
+
+def test_canal_do_tiktok_nao_leva_recado_de_outro_canal_nem_do_full():
+    # usuário, 09/12: o canal do projeto fala só de TikTok; Shopee, ML e Full ficam na DM
+    r = tae.Relatorio(dia="2026-12-09", modo="real", recados=[
+        "135 anúncio(s) seguem desligados pelo robô e 1 anúncio(s) do Full seguem com o estoque próprio zerado "
+        "pelo robô (o mais antigo desde 04/12).",
+        "Status dos anúncios ml/barbours não lido (HTTPError): nada dessa conta seria mexido.",
+        "2 anúncio(s) travados por ordem no Slack."])
+    assert tae.recorte(r, "tiktok").recados == ["2 anúncio(s) travados por ordem no Slack."]
+    assert len(r.recados) == 3   # a DM segue com tudo
