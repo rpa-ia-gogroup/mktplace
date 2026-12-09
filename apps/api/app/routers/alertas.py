@@ -315,19 +315,20 @@ def avisar_erro_anuncios_estoque(
     erro: torre_anuncios_estoque.Erro,
     x_alerta_token: Optional[str] = Header(None, alias="X-Alerta-Token"),
 ) -> dict:
-    """O robô de anúncios parou com erro (o DAG chama antes de levantar a falha): vai para o canal
-    do projeto. Uma mensagem por tentativa; a mesma chamada repetida não duplica."""
+    """O robô de anúncios parou com erro (o DAG chama antes de levantar a falha): vai só na DM dos
+    destinatários do robô (usuário, 09/12: o canal do projeto fala só de TikTok, erro pode ser de
+    qualquer canal). Uma mensagem por tentativa; a mesma chamada repetida não duplica."""
     if not settings.alerta_webhook_secret.get_secret_value():
         raise HTTPException(503, "Alerta nao configurado.")
     if not _autorizado(x_alerta_token):
         raise HTTPException(401, "Nao autorizado.")
-    token, canal = settings.slack_bot_token.get_secret_value(), settings.anuncios_estoque_canal_tiktok
-    if not (token and canal):
+    token, destinatarios = settings.slack_bot_token.get_secret_value(), settings.anuncios_estoque_destinatarios_list
+    if not (token and destinatarios):
         raise HTTPException(503, "Envio nao configurado.")
     msg = torre_anuncios_estoque.montar_erro(erro)
     try:
-        postou = postar_no_canal_sem_repetir(token, canal, msg.texto, torre_anuncios_estoque.chave_erro(erro),
-                                             blocos=msg.blocos)
+        postou = enviar_dm_sem_repetir(token, destinatarios, msg.texto, torre_anuncios_estoque.chave_erro(erro),
+                                       blocos=msg.blocos).enviados > 0
     except SlackFalhou as exc:
         logger.warning("anuncios-estoque/erro: Slack falhou (%s)", exc)
         raise HTTPException(502, "Slack recusou o envio.") from None
@@ -340,14 +341,14 @@ def vigiar_anuncios_estoque(
     db: Session = Depends(get_db),
 ) -> dict:
     """Cobra o relatório do dia (cron do GoDeploy, 9h30 de Brasília). O aviso de erro do DAG não
-    pega o robô que nem roda ou morre no meio: se hoje não chegou relatório nenhum, avisa o canal do
-    projeto, uma vez por dia. Sem conseguir ler o histórico responde 503 e não alarma no escuro."""
+    pega o robô que nem roda ou morre no meio: se hoje não chegou relatório nenhum, avisa na DM dos
+    destinatários do robô, uma vez por dia. Sem conseguir ler o histórico responde 503 e não alarma no escuro."""
     if not settings.alerta_webhook_secret.get_secret_value():
         raise HTTPException(503, "Alerta nao configurado.")
     if not _autorizado(x_alerta_token):
         raise HTTPException(401, "Nao autorizado.")
-    token, canal = settings.slack_bot_token.get_secret_value(), settings.anuncios_estoque_canal_tiktok
-    if not (token and canal):
+    token, destinatarios = settings.slack_bot_token.get_secret_value(), settings.anuncios_estoque_destinatarios_list
+    if not (token and destinatarios):
         raise HTTPException(503, "Envio nao configurado.")
     if db is None:
         raise HTTPException(503, "Banco de dados indisponivel.")
@@ -362,12 +363,12 @@ def vigiar_anuncios_estoque(
         return corpo
     msg = torre_anuncios_estoque.montar_sem_relatorio(hoje)
     try:
-        postou = postar_no_canal_sem_repetir(token, canal, msg.texto, f"anuncios-estoque-vigia:{hoje.isoformat()}",
-                                             blocos=msg.blocos)
+        r = enviar_dm_sem_repetir(token, destinatarios, msg.texto, f"anuncios-estoque-vigia:{hoje.isoformat()}",
+                                  blocos=msg.blocos)
     except SlackFalhou as exc:
         logger.warning("anuncios-estoque/vigia: Slack falhou (%s)", exc)
         raise HTTPException(502, "Slack recusou o envio.") from None
-    corpo.update(enviados=int(postou), ja_tinham=int(not postou))
+    corpo.update(enviados=r.enviados, ja_tinham=r.ja_tinham)
     return corpo
 
 
