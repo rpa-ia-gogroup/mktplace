@@ -244,7 +244,7 @@ export default function LoginGate({ children }: { children: React.ReactNode }) {
           <h1 id="login-titulo" className="text-lg font-semibold text-ink">
             Torre de Controle · Gobeaute
           </h1>
-          <p className="text-sm text-ink-muted">Acesso restrito a contas GoGroup.</p>
+          <p className="text-sm text-ink-muted">{loginPorSenha ? "Restricted access." : "Acesso restrito a contas GoGroup."}</p>
         </div>
         {loginPorSenha ? (
           <FormSenha />

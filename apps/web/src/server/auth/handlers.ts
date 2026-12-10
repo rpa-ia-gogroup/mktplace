@@ -123,7 +123,8 @@ function mesmoTexto(a: string, b: string): boolean {
 
 /**
  * Login por usuario e senha so' para a revisao da Shopee. Desligado sem as duas
- * variaveis; desligar = apagar no Vercel ou tirar o e-mail da lista do Render.
+ * variaveis (impede login novo). Cortar quem ja' entrou = tirar o e-mail da lista
+ * do Render (a API confere a cada request; o cookie dura 7 dias).
  */
 export async function handleSenhaLogin(
   req: Request,
