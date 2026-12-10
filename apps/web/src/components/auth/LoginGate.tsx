@@ -41,6 +41,61 @@ declare global {
 
 type Estado = "checking" | "authed" | "anon";
 
+/** Link unico da revisao da Shopee (`/?acesso=shopee`): usuario e senha no lugar do Google. */
+export const PARAM_LOGIN_SENHA = "shopee";
+
+function FormSenha() {
+  const [erro, setErro] = useState<string | null>(null);
+  const [enviando, setEnviando] = useState(false);
+
+  async function enviar(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const dados = new FormData(e.currentTarget);
+    setEnviando(true);
+    setErro(null);
+    try {
+      const r = await fetch("/api/auth/senha", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ usuario: dados.get("usuario"), senha: dados.get("senha") }),
+      });
+      if (r.ok) {
+        window.location.reload();
+        return;
+      }
+      setErro(r.status === 401 ? "Invalid username or password." : "Sign-in unavailable. Please try again later.");
+    } catch {
+      setErro("Sign-in unavailable. Please try again later.");
+    } finally {
+      setEnviando(false);
+    }
+  }
+
+  const campo = "min-h-11 w-full rounded-md border border-line bg-canvas px-3 text-sm text-ink";
+  return (
+    <form onSubmit={enviar} className="flex w-full flex-col gap-3 text-left">
+      <label className="flex flex-col gap-1 text-xs text-ink-muted">
+        Username
+        <input name="usuario" autoComplete="username" required className={campo} />
+      </label>
+      <label className="flex flex-col gap-1 text-xs text-ink-muted">
+        Password
+        <input name="senha" type="password" autoComplete="current-password" required className={campo} />
+      </label>
+      <button
+        type="submit"
+        disabled={enviando}
+        className="min-h-11 rounded-md bg-accent px-3 text-sm font-semibold text-accent-on disabled:opacity-50"
+      >
+        Sign in
+      </button>
+      <p role="alert" className={erro ? "rounded-md bg-crit-soft px-3 py-2 text-xs text-crit-ink" : "sr-only"}>
+        {erro}
+      </p>
+    </form>
+  );
+}
+
 export default function LoginGate({ children }: { children: React.ReactNode }) {
   const [estado, setEstado] = useState<Estado>("checking");
   const [sessao, setSessao] = useState<SessaoUsuario | null>(null);
@@ -48,6 +103,10 @@ export default function LoginGate({ children }: { children: React.ReactNode }) {
   const [erro, setErro] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
   const botaoRef = useRef<HTMLDivElement>(null);
+  const [loginPorSenha, setLoginPorSenha] = useState(false);
+  useEffect(() => {
+    setLoginPorSenha(new URLSearchParams(window.location.search).get("acesso") === PARAM_LOGIN_SENHA);
+  }, []);
 
   // 1) Ha sessao? 200 -> entra; 401 -> login; rede falhou -> login com aviso.
   useEffect(() => {
@@ -187,7 +246,9 @@ export default function LoginGate({ children }: { children: React.ReactNode }) {
           </h1>
           <p className="text-sm text-ink-muted">Acesso restrito a contas GoGroup.</p>
         </div>
-        {clientId ? (
+        {loginPorSenha ? (
+          <FormSenha />
+        ) : clientId ? (
           <div
             ref={botaoRef}
             aria-busy={enviando}
