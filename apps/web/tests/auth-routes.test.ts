@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 
-import { handleGoogleLogin, handleLogout, handleMe } from "../src/server/auth/handlers.ts";
+import { REVISAO_SHOPEE_EMAIL, handleGoogleLogin, handleLogout, handleMe, handleSenhaLogin } from "../src/server/auth/handlers.ts";
 import { createSessionToken, type AuthEnv } from "../src/server/auth/session.ts";
 
 const SECRET = "s".repeat(40);
@@ -237,4 +237,50 @@ test("login: API fora, status estranho ou sem config -> 503 'tente de novo', nun
     assert.equal(res.headers.get("set-cookie"), null);
     assertNoStore(res);
   }
+});
+
+// Login por senha da revisao da Shopee (/?acesso=shopee). Usuario e senha SINTETICOS.
+const ENV_SENHA: AuthEnv = { ...ENV, SHOPEE_REVISAO_USUARIO: "revisor", SHOPEE_REVISAO_SENHA: "senha-sintetica-longa" };
+const postSenha = (body: unknown) =>
+  new Request("http://x/api/auth/senha", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+
+test("senha: sem as variaveis ou senha curta -> 404 desligado", async () => {
+  const api = apiPermitido([REVISAO_SHOPEE_EMAIL]);
+  for (const env of [ENV, { ...ENV_SENHA, SHOPEE_REVISAO_SENHA: "curta" }]) {
+    const res = await handleSenhaLogin(postSenha({ usuario: "revisor", senha: "curta" }), env, api.impl);
+    assert.equal(res.status, 404);
+    assert.equal(res.headers.get("set-cookie"), null);
+  }
+});
+
+test("senha: usuario ou senha errados -> 401 sem cookie", async () => {
+  const api = apiPermitido([REVISAO_SHOPEE_EMAIL]);
+  for (const body of [{ usuario: "revisor", senha: "errada" }, { usuario: "outro", senha: "senha-sintetica-longa" }, {}]) {
+    const res = await handleSenhaLogin(postSenha(body), ENV_SENHA, api.impl);
+    assert.equal(res.status, 401);
+    assert.equal(res.headers.get("set-cookie"), null);
+  }
+  assert.equal(api.pedidos.length, 0);
+});
+
+test("senha: e-mail da revisao fora da lista do Render -> 404, sem cookie", async () => {
+  const res = await handleSenhaLogin(postSenha({ usuario: "revisor", senha: "senha-sintetica-longa" }), ENV_SENHA, apiPermitido([]).impl);
+  assert.equal(res.status, 404);
+  assert.equal(res.headers.get("set-cookie"), null);
+});
+
+test("senha: text/plain -> 415 (anti login-CSRF)", async () => {
+  const req = new Request("http://x/api/auth/senha", { method: "POST", headers: { "content-type": "text/plain" }, body: "{}" });
+  assert.equal((await handleSenhaLogin(req, ENV_SENHA, apiPermitido([REVISAO_SHOPEE_EMAIL]).impl)).status, 415);
+});
+
+test("senha: ok -> 200 + sessao com o e-mail fixo da revisao", async () => {
+  const res = await handleSenhaLogin(postSenha({ usuario: " revisor ", senha: "senha-sintetica-longa" }), ENV_SENHA, apiPermitido([REVISAO_SHOPEE_EMAIL]).impl);
+  assert.equal(res.status, 200);
+  const cookie = res.headers.get("set-cookie") ?? "";
+  assert.match(cookie, /^torre_session=.+HttpOnly/);
+  const me = await handleMe(new Request("http://x", { headers: { cookie: cookie.split(";")[0] } }), ENV_SENHA);
+  assert.equal((await me.json()).email, REVISAO_SHOPEE_EMAIL);
 });

@@ -4,6 +4,8 @@
  * Recebem o ambiente por parametro (testavel sem mutar `process.env`). O
  * `credential` enviado pelo cliente nunca entra em corpo de resposta nem em log.
  */
+import { createHash, timingSafeEqual } from "node:crypto";
+
 import type { JWTVerifyGetKey } from "jose";
 
 import {
@@ -109,6 +111,58 @@ export async function handleGoogleLogin(
     200,
     { "set-cookie": sessionCookieHeader(token, env) },
   );
+}
+
+/** E-mail fixo da sessao da revisao: so' entra se estiver na lista do Render. */
+export const REVISAO_SHOPEE_EMAIL = "revisao-shopee@torre.local";
+
+function mesmoTexto(a: string, b: string): boolean {
+  const h = (t: string) => createHash("sha256").update(t, "utf8").digest();
+  return timingSafeEqual(h(a), h(b));
+}
+
+/**
+ * Login por usuario e senha so' para a revisao da Shopee. Desligado sem as duas
+ * variaveis (impede login novo). Cortar quem ja' entrou = tirar o e-mail da lista
+ * do Render (a API confere a cada request; o cookie dura 7 dias).
+ */
+export async function handleSenhaLogin(
+  req: Request,
+  env: AuthEnv,
+  fetchImpl: typeof fetch = fetch,
+): Promise<Response> {
+  const usuarioOk = (env.SHOPEE_REVISAO_USUARIO ?? "").trim();
+  const senhaOk = env.SHOPEE_REVISAO_SENHA ?? "";
+  if (!authEnabled(env) || !usuarioOk || senhaOk.length < 12) return json({ error: "login_desligado" }, 404);
+
+  if (!/^application\/json\s*(;|$)/i.test(req.headers.get("content-type") ?? "")) {
+    return json({ error: "content_type_invalido" }, 415);
+  }
+  const body = (await req.json().catch(() => null)) as { usuario?: unknown; senha?: unknown } | null;
+  const usuario = typeof body?.usuario === "string" ? body.usuario.trim() : "";
+  const senha = typeof body?.senha === "string" ? body.senha : "";
+  // Avalia os dois sempre (sem curto-circuito) para nao vazar qual errou pelo tempo.
+  const okUsuario = mesmoTexto(usuario, usuarioOk);
+  const okSenha = mesmoTexto(senha, senhaOk);
+  if (!okUsuario || !okSenha) {
+    console.warn("auth_senha falhou");
+    return json({ error: "credencial_invalida", message: "Usuário ou senha incorretos." }, 401);
+  }
+
+  const permitido = await emailPermitido(REVISAO_SHOPEE_EMAIL, env, fetchImpl);
+  if (permitido === null) {
+    return json({ error: "verificacao_indisponivel", message: "Não deu para confirmar seu acesso. Tente de novo." }, 503);
+  }
+  if (!permitido) return json({ error: "login_desligado" }, 404);
+
+  let token: string;
+  try {
+    token = await createSessionToken({ email: REVISAO_SHOPEE_EMAIL, name: "Shopee Review" }, env);
+  } catch {
+    return json({ error: "sessao_indisponivel" }, 500);
+  }
+  console.info("auth_login email=%s via=senha", REVISAO_SHOPEE_EMAIL);
+  return json({ ok: true }, 200, { "set-cookie": sessionCookieHeader(token, env) });
 }
 
 export async function handleLogout(_req: Request, env: AuthEnv): Promise<Response> {

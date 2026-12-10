@@ -26,6 +26,9 @@ export interface AuthEnv {
   /** Chave de servico da API; sem ela, cai em MCP_BACKEND_SERVICE_KEY (mesmo valor). */
   TORRE_SERVICE_KEY?: string;
   MCP_BACKEND_SERVICE_KEY?: string;
+  /** Login por senha da revisao da Shopee (/?acesso=shopee). Sem os dois, desligado. */
+  SHOPEE_REVISAO_USUARIO?: string;
+  SHOPEE_REVISAO_SENHA?: string;
 }
 
 export interface SessionData {
